@@ -269,6 +269,12 @@ under the License.
         <directory>src/main/java22</directory>
         <targetVersion>22</targetVersion>
       </source>
+      <!-- Uncomment after the work with classfile API started.
+      <source>
+        <directory>src/main/java24</directory>
+        <targetVersion>24</targetVersion>
+      </source>
+      -->
     </sources>
   </build>
 

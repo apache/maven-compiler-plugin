@@ -53,6 +53,8 @@ final class ByteCodeTransformer {
      * This patch is needed only for Java versions older than 22.
      *
      * @param originalBytecode the byte code to patch
+     * @param javaVersion {@code --release} argument for the Java compiler
+     * @param log the logger for reporting information or warnings to the user
      * @return the patched byte code, or {@code null} if no change is needed
      *
      * @see <a href="https://issues.apache.org/jira/browse/MCOMPILER-542">MCOMPILER-542</a>
