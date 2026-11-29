@@ -104,7 +104,7 @@ If you do not provide a list of annotation processors, the `<proc>` configuratio
 **This can execute hidden and possibly malicious processors.**
 Therefore, using only the `proc` configuration is not recommended.
 
-You set the value of the `<proc>` configuration like every other [configuration](/usage.html) of the Maven Compiler Plugin:
+You set the value of the `<proc>` configuration like every other [configuration](../usage.html) of the Maven Compiler Plugin:
 
 ```xml
 <project>
