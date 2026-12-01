@@ -28,7 +28,7 @@ under the License.
 
 Use the [`excludes`](../compile-mojo.html#excludes) parameter to exclude source
 files or directories from main compilation. Patterns are relative to each source
-root, such as `src/main/java`, and should not start with `/`.
+root, such as `src/main/java`. Do not start patterns with `/`.
 
 For example, this configuration excludes all Java sources under
 `src/main/java/com/example/legacy`, including its subdirectories:
@@ -55,8 +55,8 @@ For example, this configuration excludes all Java sources under
 ```
 
 Run `mvn compile` to compile the remaining main sources. In a multi-module build,
-put this configuration in the POM of the module that needs the exclusion, rather
-than in a parent POM where it would be inherited by the other modules.
+put this configuration in the module POM that needs the exclusion. Configuration
+in a parent POM is inherited by its child modules.
 
 ## Exclude Test Sources
 
@@ -76,8 +76,8 @@ subdirectories, when running `mvn test-compile`.
 
 ## Implicit Compilation
 
-These filters select the source files passed explicitly to the compiler. The
-compiler may still find an excluded source on the source path and compile it
-implicitly if another source references it. See the
+These filters select which source files the plugin passes explicitly to the
+compiler. The compiler may still find an excluded source on the source path and
+compile it implicitly if another source references it. See the
 [`implicit`](../compile-mojo.html#implicit) parameter for control over implicit
 class-file generation with `javac`.
