@@ -24,7 +24,7 @@ import base.Base;
 
 public class A implements I {
     public static String getString() {
-        return Base.get() + " -> " + Optional.of("9").get();
+        return Base.get() + " -> " + Optional.of("17").get();
     }
 
     @Override

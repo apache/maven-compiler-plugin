@@ -22,27 +22,19 @@ import org.junit.Test;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.junit.Assert.assertThat;
-import static org.junit.Assume.assumeThat;
 
 public class ATest {
 
-    private static final String javaVersion = System.getProperty("java.version");
+    private static final String expectedJavaVersion = System.getProperty("expectedJavaVersion", "8");
 
     @Test
-    public void testGet8() throws Exception {
-        assumeThat(javaVersion, is("8"));
-
-        assertThat(A.getString(), is("BASE -> 8"));
-
-        assertThat(new A().introducedClass().getName(), is("java.time.LocalDateTime"));
+    public void testGetString() {
+        assertThat(A.getString(), is("BASE -> " + expectedJavaVersion));
     }
 
     @Test
-    public void testGet9() throws Exception {
-        assumeThat(javaVersion, is("9"));
-
-        assertThat(A.getString(), is("BASE -> 9"));
-
-        assertThat(new A().introducedClass().getName(), is("java.lang.Module"));
+    public void testIntroducedClass() {
+        String expected = expectedJavaVersion.equals("8") ? "java.time.LocalDateTime" : "java.lang.Module";
+        assertThat(new A().introducedClass().getName(), is(expected));
     }
 }
