@@ -30,14 +30,10 @@ assert 52 == getMajor(mrjar.getInputStream(je))
 assert (je = mrjar.getEntry('mr/I.class')) != null
 assert 52 == getMajor(mrjar.getInputStream(je))
 
-assert (je = mrjar.getEntry('META-INF/versions/9/mr/A.class')) != null
-assert 53 == getMajor(mrjar.getInputStream(je))
-assert (je = mrjar.getEntry('META-INF/versions/9/module-info.class')) != null
-assert 53 == getMajor(mrjar.getInputStream(je))
-
-// The legacy Java 10 execution creates an empty output directory.
-assert (je = mrjar.getEntry('META-INF/versions/10/')) != null
-assert je.isDirectory()
+assert (je = mrjar.getEntry('META-INF/versions/17/mr/A.class')) != null
+assert 61 == getMajor(mrjar.getInputStream(je))
+assert (je = mrjar.getEntry('META-INF/versions/17/module-info.class')) != null
+assert 61 == getMajor(mrjar.getInputStream(je))
 
 /*
  base
@@ -48,18 +44,17 @@ assert je.isDirectory()
  META-INF
  META-INF/MANFEST.MF
  META-INF/versions
- META-INF/versions/9
- META-INF/versions/9/mr
- META-INF/versions/9/mr/A.class
- META-INF/versions/9/module-info.class
- META-INF/versions/10
+ META-INF/versions/17
+ META-INF/versions/17/mr
+ META-INF/versions/17/mr/A.class
+ META-INF/versions/17/module-info.class
  META-INF/maven
  META-INF/maven/multirelease
  META-INF/maven/multirelease/multirelease
  META-INF/maven/multirelease/multirelease/pom.xml
  META-INF/maven/multirelease/multirelease/pom.properties
  */
-assert mrjar.size() == 18
+assert mrjar.size() == 17
 
 int getMajor(InputStream is) {
     def dis = new DataInputStream(is)
