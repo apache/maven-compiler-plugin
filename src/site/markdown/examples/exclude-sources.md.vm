@@ -55,8 +55,8 @@ For example, this configuration excludes all Java sources under
 ```
 
 Run `mvn compile` to compile the remaining main sources. In a multi-module build,
-put this configuration in the module POM that needs the exclusion. Configuration
-in a parent POM is inherited by its child modules.
+put this configuration in the module POM that needs the exclusion. Child modules
+inherit any configuration set in a parent POM.
 
 ## Exclude Test Sources
 
