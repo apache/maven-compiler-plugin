@@ -26,16 +26,6 @@ under the License.
   <version>1.0-SNAPSHOT</version>
   <name>Werror warnings build</name>
 
-  <dependencies>
-    <dependency>
-      <groupId>org.junit.jupiter</groupId>
-      <artifactId>junit-jupiter-api</artifactId>
-      <version>5.14.3</version>
-      <scope>test</scope>
-    </dependency>
-
-  </dependencies>
-
   <build>
     <plugins>
       <plugin>
