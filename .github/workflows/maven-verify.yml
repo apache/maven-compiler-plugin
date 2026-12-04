@@ -26,6 +26,9 @@ jobs:
     name: Verify
     uses: apache/maven-gh-actions-shared/.github/workflows/maven-verify.yml@v5
     with:
+      # JDK 25+ is the minimum build JDK: the java24 sources use java.lang.classfile
+      # (standard since JDK 24) and the enforcer requires [25,).
+      # Microsoft OpenJDK is excluded because it does not publish JDK 25 builds.
       ff-jdk: '25'
       jdk-matrix: '[ "25" ]'
       jdk-distribution-matrix: '[ "temurin", "zulu" ]'
