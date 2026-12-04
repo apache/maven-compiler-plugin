@@ -102,7 +102,8 @@ under the License.
     <maven.site.path.suffix>LATEST-4.x</maven.site.path.suffix>
 
     <!-- The minimal Maven version that can build this plugin. The same as in prerequisites -->
-    <minimalMavenBuildVersion>${mavenVersion}</minimalMavenBuildVersion>
+    <!-- Restore ${mavenVersion} once mavenVersion is a release again -->
+    <minimalMavenBuildVersion>4.0.0-rc-7</minimalMavenBuildVersion>
 
     <!-- fail if dependencies are not declared or not used -->
     <enforce.dependency.declarations>true</enforce.dependency.declarations>
