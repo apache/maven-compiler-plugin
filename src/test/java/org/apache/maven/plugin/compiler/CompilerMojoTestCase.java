@@ -396,7 +396,7 @@ public class CompilerMojoTestCase {
                     TestCompilerMojo testCompileMojo) {
 
         compileMojo.execute();
-        assertOutputFileExists(compileMojo, SourceDirectory.MODULE_INFO + SourceDirectory.CLASS_FILE_SUFFIX);
+        assertOutputFileExists(compileMojo, SourceDirectory.MODULE_INFO + SourceFile.CLASS_FILE_SUFFIX);
         assertOutputFileExists(compileMojo, "foo", "TestModular.class");
 
         testCompileMojo.execute();

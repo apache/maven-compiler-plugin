@@ -50,16 +50,6 @@ public final class SourceDirectory {
     static final String MODULE_INFO = "module-info";
 
     /**
-     * File suffix of Java source code.
-     */
-    public static final String JAVA_FILE_SUFFIX = ".java";
-
-    /**
-     * File suffix of Java compiled classes.
-     */
-    public static final String CLASS_FILE_SUFFIX = ".class";
-
-    /**
      * The root directory of all source files. Whether the path is relative or absolute depends on the paths given to
      * the {@link #fromProject fromProject(…)} or {@link #fromPluginConfiguration fromPluginConfiguration(…)} methods.
      * This class preserves the relative/absolute characteristic of the user-specified directories in order to behave
@@ -324,7 +314,8 @@ public final class SourceDirectory {
      * file is in the root of this directory.
      */
     static boolean isModuleInfoSource(Path file) {
-        return (MODULE_INFO + JAVA_FILE_SUFFIX).equals(file.getFileName().toString());
+        return (MODULE_INFO + SourceFile.JAVA_FILE_SUFFIX)
+                .equals(file.getFileName().toString());
     }
 
     /**

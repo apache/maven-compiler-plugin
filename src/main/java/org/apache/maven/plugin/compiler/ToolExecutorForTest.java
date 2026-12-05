@@ -42,8 +42,8 @@ import java.util.stream.Stream;
 
 import static org.apache.maven.plugin.compiler.AbstractCompilerMojo.SUPPORT_LEGACY;
 import static org.apache.maven.plugin.compiler.DirectoryHierarchy.META_INF;
-import static org.apache.maven.plugin.compiler.SourceDirectory.CLASS_FILE_SUFFIX;
 import static org.apache.maven.plugin.compiler.SourceDirectory.MODULE_INFO;
+import static org.apache.maven.plugin.compiler.SourceFile.CLASS_FILE_SUFFIX;
 
 /**
  * A task which configures and executes the Java compiler for the test classes.

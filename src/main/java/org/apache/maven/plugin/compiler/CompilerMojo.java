@@ -45,9 +45,9 @@ import org.apache.maven.api.plugin.MojoException;
 import org.apache.maven.api.plugin.annotations.Mojo;
 import org.apache.maven.api.plugin.annotations.Parameter;
 
-import static org.apache.maven.plugin.compiler.SourceDirectory.CLASS_FILE_SUFFIX;
-import static org.apache.maven.plugin.compiler.SourceDirectory.JAVA_FILE_SUFFIX;
 import static org.apache.maven.plugin.compiler.SourceDirectory.MODULE_INFO;
+import static org.apache.maven.plugin.compiler.SourceFile.CLASS_FILE_SUFFIX;
+import static org.apache.maven.plugin.compiler.SourceFile.JAVA_FILE_SUFFIX;
 
 /**
  * Compiles application sources.
@@ -326,7 +326,7 @@ public class CompilerMojo extends AbstractCompilerMojo {
             String type = project.getPackaging().type().id();
             if (!Type.CLASSPATH_JAR.equals(type)) {
                 for (Path p : getOutputDirectoryPerVersion().values()) {
-                    p = p.resolve(SourceDirectory.MODULE_INFO + SourceDirectory.CLASS_FILE_SUFFIX);
+                    p = p.resolve(MODULE_INFO + CLASS_FILE_SUFFIX);
                     if (Files.exists(p)) {
                         return true;
                     }

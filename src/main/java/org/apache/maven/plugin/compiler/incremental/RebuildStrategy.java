@@ -24,7 +24,6 @@ import java.util.Set;
 
 import org.apache.maven.api.plugin.MojoException;
 import org.apache.maven.plugin.compiler.AbstractCompilerMojo;
-import org.apache.maven.plugin.compiler.CompilationFailureException;
 
 /**
  * Elements to take in consideration when deciding whether to recompile a file.
@@ -36,17 +35,17 @@ public enum RebuildStrategy {
      * Recompile all source files if the compiler options changed.
      * Changes are detected on a <i>best-effort</i> basis only.
      */
-    OPTIONS(Set.of()),
+    OPTIONS(Set.of(), true),
 
     /**
      * Recompile all source files if at least one dependency (JAR file) changed since the last build.
      * This check is based on the last modification times of JAR files.
      *
-     * <h4>Implementation note</h4>
-     * The checks use information about the previous build saved in {@code target/…/*.cache} files.
-     * Deleting those files cause a recompilation of all sources.
+     * <p><b>Implementation note:</b>
+     * the checks use information about the previous build saved in {@code target/…/*.cache} files.
+     * Deleting those files cause a recompilation of all sources.</p>
      */
-    DEPENDENCIES(Set.of()),
+    DEPENDENCIES(Set.of(), true),
 
     /**
      * Recompile source files modified since the last build.
@@ -57,11 +56,11 @@ public enum RebuildStrategy {
      * <p>It is usually not needed to specify both {@code SOURCES} and {@link #CLASSES}.
      * But doing so is not forbidden.</p>
      *
-     * <h4>Implementation note</h4>
-     * The checks use information about the previous build saved in {@code target/…/*.cache} files.
-     * Deleting those files cause a recompilation of all sources.
+     * <p><b>Implementation note:</b>
+     * the checks use information about the previous build saved in {@code target/…/*.cache} files.
+     * Deleting those files cause a recompilation of all sources.</p>
      */
-    SOURCES(Set.of()),
+    SOURCES(Set.of(), true),
 
     /**
      * Recompile source files ({@code *.java}) associated to no output file ({@code *.class})
@@ -72,10 +71,10 @@ public enum RebuildStrategy {
      * <p>It is usually not needed to specify both {@link #SOURCES} and {@code CLASSES}.
      * But doing so is not forbidden.</p>
      *
-     * <h4>Implementation note</h4>
-     * This check does not use or generate any {@code *.cache} file.
+     * <p><b>Implementation note:</b>
+     * this check does not use or generate any {@code *.cache} file.</p>
      */
-    CLASSES(Set.of()),
+    CLASSES(Set.of(), false),
 
     /**
      * Recompile modules and let the compiler decides which individual files to recompile.
@@ -92,7 +91,7 @@ public enum RebuildStrategy {
      *   <li>There is no include/exclude filter.</li>
      * </ul>
      */
-    MODULES(Set.of(SOURCES, CLASSES)),
+    MODULES(Set.of(SOURCES, CLASSES), false),
 
     /**
      * Modifier for recompiling all source files when the addition of a new file is detected.
@@ -100,7 +99,7 @@ public enum RebuildStrategy {
      * When used with {@link #CLASSES}, it provides a way to detect class renaming
      * (this is not needed with {@link #SOURCES} for detecting renaming).
      */
-    REBUILD_ON_ADD(Set.of(MODULES)),
+    REBUILD_ON_ADD(Set.of(MODULES), true),
 
     /**
      * Modifier for recompiling all source files when a change is detected in at least one source file.
@@ -108,13 +107,13 @@ public enum RebuildStrategy {
      * It does not rebuild when a new source file is added without change in other files,
      * unless {@link #REBUILD_ON_ADD} is also specified.
      */
-    REBUILD_ON_CHANGE(REBUILD_ON_ADD.excludes),
+    REBUILD_ON_CHANGE(REBUILD_ON_ADD.excludes, true),
 
     /**
      * The compiler plugin unconditionally specifies all sources to the Java compiler.
      * This aspect is mutually exclusive with all other aspects.
      */
-    NONE(Set.of(OPTIONS, DEPENDENCIES, SOURCES, CLASSES, REBUILD_ON_ADD, REBUILD_ON_CHANGE, MODULES));
+    NONE(Set.of(OPTIONS, DEPENDENCIES, SOURCES, CLASSES, REBUILD_ON_ADD, REBUILD_ON_CHANGE, MODULES), false);
 
     /**
      * If this aspect is mutually exclusive with other aspects, the excluded aspects.
@@ -122,12 +121,19 @@ public enum RebuildStrategy {
     private final Set<RebuildStrategy> excludes;
 
     /**
+     * Whether the strategy requires the use of the cache file.
+     */
+    final boolean useCache;
+
+    /**
      * Creates a new enumeration value.
      *
      * @param excludes the aspects that are mutually exclusive with this aspect
+     * @param useCache whether the strategy requires the use of the cache file
      */
-    RebuildStrategy(Set<RebuildStrategy> excludes) {
+    RebuildStrategy(Set<RebuildStrategy> excludes, boolean useCache) {
         this.excludes = excludes;
+        this.useCache = useCache;
     }
 
     /**
@@ -160,19 +166,19 @@ public enum RebuildStrategy {
                     sb.append(s).append(aspect);
                     s = ", ";
                 }
-                throw new CompilationFailureException(sb.append('.').toString(), e);
+                throw new IncrementalBuildException(sb.append('.').toString(), e);
             }
         }
         for (RebuildStrategy aspect : aspects) {
             for (RebuildStrategy exclude : aspect.excludes) {
                 if (aspects.contains(exclude)) {
-                    throw new CompilationFailureException("Illegal incremental build setting: \"" + aspect + "\" and \""
+                    throw new IncrementalBuildException("Illegal incremental build setting: \"" + aspect + "\" and \""
                             + exclude + "\" are mutually exclusive.");
                 }
             }
         }
         if (aspects.isEmpty()) {
-            throw new CompilationFailureException("Incremental build setting cannot be empty.");
+            throw new IncrementalBuildException("Incremental build setting cannot be empty.");
         }
         return aspects;
     }
