@@ -47,6 +47,7 @@ import java.util.Map;
 import java.util.Set;
 
 import org.apache.maven.api.JavaPathType;
+import org.apache.maven.plugin.compiler.incremental.OutputFileRecorder;
 
 /**
  * Workaround for a {@code javax.tools} method which seems not yet supported on all compilers.
@@ -148,12 +149,16 @@ final class WorkaroundForPatchModule implements JavaCompiler {
         if (fileManager instanceof FileManager wp) {
             fileManager = wp.getFileManagerIfUsable();
             if (fileManager == null) {
-                final StandardJavaFileManager workaround =
+                final StandardJavaFileManager newManager =
                         compiler.getStandardFileManager(diagnosticListener, wp.locale, wp.charset);
                 try {
-                    wp.copyTo(workaround);
+                    wp.copyTo(newManager);
                 } catch (IOException e) {
                     throw new UncheckedIOException(e);
+                }
+                JavaFileManager workaround = newManager;
+                if (fileManager instanceof OutputFileRecorder recorder) {
+                    workaround = recorder.rewrap(newManager);
                 }
                 final CompilationTask task =
                         compiler.getTask(out, workaround, diagnosticListener, options, classes, compilationUnits);
@@ -177,7 +182,7 @@ final class WorkaroundForPatchModule implements JavaCompiler {
                     public Boolean call() {
                         final Boolean result = task.call();
                         try {
-                            workaround.close();
+                            newManager.close();
                         } catch (IOException e) {
                             throw new UncheckedIOException(e);
                         }
