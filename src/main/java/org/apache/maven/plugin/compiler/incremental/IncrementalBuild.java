@@ -42,7 +42,6 @@ import java.util.stream.Stream;
 
 import org.apache.maven.plugin.compiler.AbstractCompilerMojo;
 import org.apache.maven.plugin.compiler.Options;
-import org.apache.maven.plugin.compiler.SourceDirectory;
 import org.apache.maven.plugin.compiler.SourceFile;
 
 /**
@@ -55,13 +54,13 @@ public final class IncrementalBuild {
     private static final LinkOption[] LINK_OPTIONS = new LinkOption[0];
 
     /**
-     * Magic number, generated randomly, to store in the header of the binary file.
-     * This number shall be changed every times that the binary file format is modified.
+     * Magic number, initially generated randomly, to store in the header of the binary file.
+     * This number shall be incremented every times that the binary file format is modified.
      * The file format is described in {@link #writeCache()}.
      *
      * @see #writeCache()
      */
-    private static final long MAGIC_NUMBER = -8163803035240576921L;
+    private static final long MAGIC_NUMBER = -8163803035240576920L;
 
     /**
      * Flags in the binary output file telling whether the source and/or target directory changed.
@@ -75,8 +74,6 @@ public final class IncrementalBuild {
      * Flag in the binary output file indicating that the output file of a source is different
      * from the one inferred by heuristic rules. For performance reasons, we store the output
      * file explicitly only when it cannot be inferred.
-     *
-     * @see javax.tools.JavaFileManager#getFileForOutput
      */
     private static final byte EXPLICIT_OUTPUT_FILE = 4;
 
@@ -96,6 +93,7 @@ public final class IncrementalBuild {
      * Name of the file where to store the list of source files and the list of files created by the compiler.
      * This is a binary format used for detecting changes. The file is stored in the {@code target} directory.
      * If the file is absent of corrupted, it will be ignored and recreated.
+     * If this field is null, no cache will be read or written.
      *
      * @see AbstractCompilerMojo#mojoStatusPath
      */
@@ -109,6 +107,8 @@ public final class IncrementalBuild {
     /**
      * All source files together with their last modification time.
      * This list is specified at construction time and is not modified by this class.
+     * However, the <em>elements</em> inside this list have their output files updated,
+     * or may be {@linkplain SourceFile#isNewOrModified marked as new or modified}.
      *
      * @see #getModifiedSources()
      */
@@ -147,6 +147,8 @@ public final class IncrementalBuild {
 
     /**
      * Whether to save the list of source files.
+     * Each source file can be associated to the list of output files generated from the source.
+     * Therefore, a value of {@code false} means that output files will not be saved neither.
      */
     private final boolean saveSourceList;
 
@@ -178,7 +180,7 @@ public final class IncrementalBuild {
      * @param cacheFile      name of the file where to store the list of source files and the list of files created by the compiler
      * @param staleMillis    the granularity in milliseconds to use for comparing modification times
      * @param configuration  the compiler options
-     * @param aspects        result of {@link RebuildStrategy#parse(String)}
+     * @param strategies     result of {@link RebuildStrategy#parse(String)}
      * @param showCompilationChanges whether to provide more details about why a module is rebuilt
      * @throws IOException if the parent directory cannot be created
      */
@@ -188,39 +190,42 @@ public final class IncrementalBuild {
             final Path cacheFile,
             final long staleMillis,
             final Options configuration,
-            final EnumSet<RebuildStrategy> aspects,
+            final EnumSet<RebuildStrategy> strategies,
             final boolean showCompilationChanges)
             throws IOException {
         this.sourceFiles = sourceFiles;
         this.saveSourceList = saveSourceList;
         this.staleMillis = staleMillis;
-        this.cacheFile = cacheFile;
-        if (cacheFile != null) { // Should never be null, but it has been observed to happen with some Maven versions.
-            Files.createDirectories(cacheFile.getParent());
-        }
         this.showCompilationChanges = showCompilationChanges;
         buildTime = System.currentTimeMillis();
         previousBuildTime = buildTime;
-        rebuildOnAdd = aspects.contains(RebuildStrategy.REBUILD_ON_ADD);
-        rebuildOnChange = aspects.contains(RebuildStrategy.REBUILD_ON_CHANGE);
+        rebuildOnAdd = strategies.contains(RebuildStrategy.REBUILD_ON_ADD);
+        rebuildOnChange = strategies.contains(RebuildStrategy.REBUILD_ON_CHANGE);
         optionsHash = configuration.optionsHash();
-    }
-
-    /**
-     * Deletes the cache if it exists.
-     *
-     * @throws IOException if an error occurred while deleting the file
-     */
-    public void deleteCache() throws IOException {
-        if (cacheFile != null) {
-            // Should never be null, but it has been observed to happen with some Maven versions.
-            Files.deleteIfExists(cacheFile);
+        if (cacheFile != null && saveSourceList) {
+            for (RebuildStrategy strategy : strategies) {
+                if (strategy.useCache) {
+                    Files.createDirectories(cacheFile.getParent());
+                    this.cacheFile = cacheFile;
+                    return;
+                }
+            }
         }
+        this.cacheFile = null;
     }
 
     /**
-     * Saves the list of source files in the cache file. The cache is a binary file
-     * and its format may change in any future version. The current format is as below:
+     * {@return whether the incremental build strategy requires the cache file}
+     */
+    public boolean useCache() {
+        return cacheFile != null;
+    }
+
+    /**
+     * Saves the list of source files in the cache file.
+     * This method should be invoked only after the compilation finished successfully.
+     * The cache is a binary file and its format may change in any future version.
+     * The current format is as below:
      *
      * <ul>
      *   <li>The magic number (while change when the format changes).</li>
@@ -231,7 +236,7 @@ public final class IncrementalBuild {
      *     <li>A bit mask of {@link #NEW_SOURCE_DIRECTORY}, {@link #NEW_TARGET_DIRECTORY} and {@link #EXPLICIT_OUTPUT_FILE}.</li>
      *     <li>If {@link #NEW_SOURCE_DIRECTORY} is set, the new root directory of source files.</li>
      *     <li>If {@link #NEW_TARGET_DIRECTORY} is set, the new root directory of output files.</li>
-     *     <li>If {@link #EXPLICIT_OUTPUT_FILE} is set, the output file.</li>
+     *     <li>If {@link #EXPLICIT_OUTPUT_FILE} is set, the number of output files followed by the output files.</li>
      *     <li>The file path as a sibling of the previous file, unless a new root directory has been specified.</li>
      *     <li>Last modification time of the source file, in milliseconds since January 1st.</li>
      *   </ul></li>
@@ -246,7 +251,6 @@ public final class IncrementalBuild {
     @SuppressWarnings({"checkstyle:InnerAssignment", "checkstyle:NeedBraces"})
     public void writeCache() throws IOException {
         if (cacheFile == null) {
-            // Should never be null, but it has been observed to happen with some Maven versions.
             return;
         }
         try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(
@@ -264,19 +268,24 @@ public final class IncrementalBuild {
                 Path previousParent = null;
                 for (SourceFile source : sourceFiles) {
                     final Path sourceFile = source.file;
-                    final Path outputFile = source.getOutputFile();
                     boolean sameSrcDir = Objects.equals(srcDir, srcDir = source.directory.getSourceDirectory());
                     boolean sameTgtDir = Objects.equals(tgtDir, tgtDir = source.directory.getOutputDirectory());
-                    boolean sameOutput = source.isStandardOutputFile();
-                    boolean omitted = Files.notExists(outputFile);
+                    boolean sameOutput = source.hasSimpleJavaOutputFile();
+                    boolean outputless = source.outputFilesNotExist();
                     out.writeByte((sameSrcDir ? 0 : NEW_SOURCE_DIRECTORY)
                             | (sameTgtDir ? 0 : NEW_TARGET_DIRECTORY)
                             | (sameOutput ? 0 : EXPLICIT_OUTPUT_FILE)
-                            | (omitted ? OMITTED_OUTPUT_FILE : 0));
+                            | (outputless ? OMITTED_OUTPUT_FILE : 0));
 
                     if (!sameSrcDir) out.writeUTF((previousParent = srcDir).toString());
                     if (!sameTgtDir) out.writeUTF(tgtDir.toString());
-                    if (!sameOutput) out.writeUTF(outputFile.toString());
+                    if (!sameOutput) {
+                        Path[] outputFiles = source.getOutputFiles();
+                        out.writeInt(outputFiles.length);
+                        for (Path output : outputFiles) {
+                            out.writeUTF(output.toString());
+                        }
+                    }
                     out.writeUTF(previousParent.relativize(sourceFile).toString());
                     out.writeLong(source.lastModified);
                     previousParent = sourceFile.getParent();
@@ -296,7 +305,6 @@ public final class IncrementalBuild {
     @SuppressWarnings("checkstyle:NeedBraces")
     private Map<Path, SourceInfo> loadCache() throws IOException {
         if (cacheFile == null) {
-            // Should never be null, but it has been observed to happen with some Maven versions.
             return Collections.emptyMap(); // Not `Map.of()` because we need to allow `Map.remove(…)`.
         }
         final Map<Path, SourceInfo> previousBuild;
@@ -320,15 +328,20 @@ public final class IncrementalBuild {
                 boolean newSrcDir = (flags & NEW_SOURCE_DIRECTORY) != 0;
                 boolean newTgtDir = (flags & NEW_TARGET_DIRECTORY) != 0;
                 boolean newOutput = (flags & EXPLICIT_OUTPUT_FILE) != 0;
-                boolean omitted = (flags & OMITTED_OUTPUT_FILE) != 0;
-                Path output = null;
+                boolean outputless = (flags & OMITTED_OUTPUT_FILE) != 0;
+                Path[] outputFiles = null;
                 if (newSrcDir) srcDir = Path.of(in.readUTF());
                 if (newTgtDir) tgtDir = Path.of(in.readUTF());
-                if (newOutput) output = Path.of(in.readUTF());
+                if (newOutput) {
+                    outputFiles = new Path[in.readInt()];
+                    for (int i = 0; i < outputFiles.length; i++) {
+                        outputFiles[i] = Path.of(in.readUTF());
+                    }
+                }
                 String path = in.readUTF();
                 srcFile = newSrcDir ? srcDir.resolve(path) : srcFile.resolveSibling(path);
                 srcFile = srcFile.normalize();
-                var info = new SourceInfo(srcDir, tgtDir, output, omitted, in.readLong());
+                var info = new SourceInfo(srcDir, tgtDir, outputFiles, outputless, in.readLong());
                 if (previousBuild.put(srcFile, info) != null) {
                     throw new IOException("Duplicated source file declared in the cache: " + srcFile);
                 }
@@ -343,47 +356,25 @@ public final class IncrementalBuild {
      *
      * @param sourceDirectory root directory of the source file
      * @param outputDirectory output directory of the compiled file
-     * @param outputFile the output file if it was explicitly specified, or {@code null} if it can be inferred
-     * @param omitted whether the output file has not been generated by the compiler (e.g. {@code package-info.class})
+     * @param outputFiles the output files if it was explicitly specified, or {@code null} if it can be inferred
+     * @param outputless whether the output file has not been generated by the compiler (e.g. {@code package-info.class})
      * @param lastModified last modification time of the source file during the previous build
      */
     private record SourceInfo(
-            Path sourceDirectory, Path outputDirectory, Path outputFile, boolean omitted, long lastModified) {
+            Path sourceDirectory, Path outputDirectory, Path[] outputFiles, boolean outputless, long lastModified) {
         /**
-         * Deletes all output files associated to the given source file. If the output file is a {@code .class} file,
-         * then this method deletes also the output files for all inner classes (e.g. {@code "Foo$0.class"}).
+         * Deletes all output files associated to the given source file.
          *
          * @param sourceFile the source file for which to delete output files
          * @throws IOException if an error occurred while scanning the output directory or deleting a file
          */
         void deleteClassFiles(final Path sourceFile) throws IOException {
-            Path output = outputFile;
-            if (output == null) {
-                output = SourceFile.toOutputFile(
-                        sourceDirectory,
-                        outputDirectory,
-                        sourceFile,
-                        SourceDirectory.JAVA_FILE_SUFFIX,
-                        SourceDirectory.CLASS_FILE_SUFFIX);
-            }
-            String filename = output.getFileName().toString();
-            if (filename.endsWith(SourceDirectory.CLASS_FILE_SUFFIX)) {
-                String prefix = filename.substring(0, filename.length() - SourceDirectory.CLASS_FILE_SUFFIX.length());
-                List<Path> outputs;
-                try (Stream<Path> files = Files.walk(output.getParent(), 1)) {
-                    outputs = files.filter((f) -> {
-                                String name = f.getFileName().toString();
-                                return name.startsWith(prefix)
-                                        && name.endsWith(SourceDirectory.CLASS_FILE_SUFFIX)
-                                        && (name.equals(filename) || name.charAt(prefix.length()) == '$');
-                            })
-                            .toList();
-                }
-                for (Path p : outputs) {
-                    Files.delete(p);
+            if (outputFiles != null) {
+                for (Path output : outputFiles) {
+                    Files.deleteIfExists(output);
                 }
             } else {
-                Files.deleteIfExists(output);
+                Files.deleteIfExists(SourceFile.toJavaOutputFile(sourceDirectory, outputDirectory, sourceFile));
             }
         }
     }
@@ -422,6 +413,7 @@ public final class IncrementalBuild {
         for (SourceFile source : sourceFiles) {
             SourceInfo previous = previousBuild.remove(source.file);
             if (previous != null) {
+                source.setPreviousOutputFiles(previous.outputFiles);
                 if (source.lastModified - previous.lastModified <= staleMillis) {
                     /*
                      * Source file has not been modified. But we still need to check if the output file exists.
@@ -429,11 +421,17 @@ public final class IncrementalBuild {
                      * of another class.
                      */
                     allChanged = false;
-                    if (previous.omitted) {
+                    if (previous.outputless) {
                         continue;
                     }
-                    Path output = source.getOutputFile();
-                    if (Files.exists(output, LINK_OPTIONS)) {
+                    boolean exists = false;
+                    for (Path output : source.getOutputFiles()) {
+                        exists = Files.exists(output, LINK_OPTIONS);
+                        if (!exists) {
+                            break;
+                        }
+                    }
+                    if (exists) {
                         continue; // Source file has not been modified and output file exists.
                     }
                 } else if (rebuildOnChange) {
@@ -587,26 +585,28 @@ public final class IncrementalBuild {
         for (SourceFile source : sourceFiles) {
             if (!source.isNewOrModified) {
                 // Check even if `source.ignoreModification` is true.
-                Path output = source.getOutputFile();
-                if (Files.exists(output, LINK_OPTIONS)) {
-                    FileTime t = Files.getLastModifiedTime(output, LINK_OPTIONS);
-                    if (source.lastModified - t.toMillis() <= staleMillis) {
-                        continue;
-                    } else if (rebuildOnChange) {
-                        return causeOfRebuild("at least one source file changed", false)
-                                .toString();
+                for (Path output : source.getOutputFiles()) {
+                    if (Files.exists(output, LINK_OPTIONS)) {
+                        FileTime t = Files.getLastModifiedTime(output, LINK_OPTIONS);
+                        if (source.lastModified - t.toMillis() <= staleMillis) {
+                            continue;
+                        } else if (rebuildOnChange) {
+                            return causeOfRebuild("at least one source file changed", false)
+                                    .toString();
+                        }
+                    } else if (rebuildOnAdd) {
+                        StringBuilder causeOfRebuild = causeOfRebuild("of added source files", showCompilationChanges);
+                        if (showCompilationChanges) {
+                            causeOfRebuild
+                                    .append(System.lineSeparator())
+                                    .append("  + ")
+                                    .append(source.file);
+                        }
+                        return causeOfRebuild.toString();
                     }
-                } else if (rebuildOnAdd) {
-                    StringBuilder causeOfRebuild = causeOfRebuild("of added source files", showCompilationChanges);
-                    if (showCompilationChanges) {
-                        causeOfRebuild
-                                .append(System.lineSeparator())
-                                .append("  + ")
-                                .append(source.file);
-                    }
-                    return causeOfRebuild.toString();
+                    source.isNewOrModified = true;
+                    break; // Jump to next source file.
                 }
-                source.isNewOrModified = true;
             }
         }
         return null;
@@ -615,8 +615,7 @@ public final class IncrementalBuild {
     /**
      * Returns the source files that are marked as new or modified. The returned list may contain files
      * that are new or modified, but should nevertheless be ignored in the decision to recompile or not.
-     * In order to decide if a compilation is needed, invoke {@link #isEmptyOrIgnorable(List)} instead
-     * of {@link List#isEmpty()}.
+     * In order to decide if a compilation is needed, check {@link SourceFile#isEmptyOrIgnorable()}.
      *
      * @return new or modified source files, or an empty list if none
      */
@@ -625,13 +624,13 @@ public final class IncrementalBuild {
     }
 
     /**
-     * {@return whether the given list of modified files should not cause a recompilation}
-     * This method returns {@code true} if the given list is empty or if
-     * {@link SourceFile#isEmptyOrIgnorable()} returns {@code true} for every file.
+     * Returns whether the given incremental build needs to record compiler outputs.
+     * If {@code true}, then caller should wrap the file manager in a {@link OutputFileRecorder}.
      *
-     * @param sourceFiles return value of {@link #getModifiedSources()}.
+     * @param incrementalBuild the incremental build, or {@code null} if none
+     * @return whether {@link OutputFileRecorder} is needed.
      */
-    public static boolean isEmptyOrIgnorable(List<SourceFile> sourceFiles) {
-        return sourceFiles.stream().allMatch(SourceFile::isEmptyOrIgnorable);
+    public static boolean needOutputFileRecorder(IncrementalBuild incrementalBuild) {
+        return (incrementalBuild != null) && incrementalBuild.saveSourceList;
     }
 }

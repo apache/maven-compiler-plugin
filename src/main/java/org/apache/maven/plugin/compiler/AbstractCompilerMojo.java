@@ -81,8 +81,8 @@ import org.apache.maven.api.services.ProjectManager;
 import org.apache.maven.api.services.ToolchainManager;
 import org.apache.maven.plugin.compiler.incremental.RebuildStrategy;
 
-import static org.apache.maven.plugin.compiler.SourceDirectory.CLASS_FILE_SUFFIX;
 import static org.apache.maven.plugin.compiler.SourceDirectory.MODULE_INFO;
+import static org.apache.maven.plugin.compiler.SourceFile.CLASS_FILE_SUFFIX;
 
 /**
  * Base class of Mojos compiling Java source code.
@@ -622,7 +622,9 @@ public abstract class AbstractCompilerMojo implements Mojo {
      * references to classes that no longer exist.</p>
      *
      * <p>The {@code sources} and {@code classes} values are partially redundant,
-     * doing the same work in different ways. It is usually not necessary to specify those two values.</p>
+     * doing the same work in different ways. It is usually not necessary to specify those two values.
+     * The {@code sources} value causes the creation of a binary file in the target directory
+     * for caching information about the last build, while the {@code classes} value works with no cache.</p>
      *
      * <p><b>{@code modules}:</b>
      * recompile modules and let the compiler decides which individual files to recompile.
@@ -723,19 +725,19 @@ public abstract class AbstractCompilerMojo implements Mojo {
      * it does not prove that a processor is present, so the traditional rebuild-on-add/change behavior is retained.
      * This method does not amend an explicitly configured {@link #rebuildStrategy} value.
      *
-     * @param aspects the configuration to amend if an annotation processor is found
+     * @param strategies the configuration to amend if an annotation processor is found
      * @param dependencyTypes the type of dependencies, for checking if any of them is a processor path
      */
-    final void amendRebuildStrategy(EnumSet<RebuildStrategy> aspects, Set<PathType> dependencyTypes) {
+    final void amendRebuildStrategy(EnumSet<RebuildStrategy> strategies, Set<PathType> dependencyTypes) {
         if (isAbsent(rebuildStrategy) && hasAnnotationProcessor(dependencyTypes)) {
             if (isAbsent(proc) && !isVersionEqualOrNewer(RELEASE_23)) {
                 // Case when `hasAnnotationProcessor(…)` cannot decide for sure.
                 // Apply an intermediate strategy between "no processor" and "processor for sure".
-                aspects.add(RebuildStrategy.REBUILD_ON_ADD);
-                aspects.add(RebuildStrategy.REBUILD_ON_CHANGE);
+                strategies.add(RebuildStrategy.REBUILD_ON_ADD);
+                strategies.add(RebuildStrategy.REBUILD_ON_CHANGE);
             } else {
-                aspects.clear();
-                aspects.add(RebuildStrategy.NONE);
+                strategies.clear();
+                strategies.add(RebuildStrategy.NONE);
             }
         }
     }
@@ -1747,7 +1749,13 @@ public abstract class AbstractCompilerMojo implements Mojo {
             return Set.of();
         }
         ProjectScope scope = compileScope.projectScope();
-        projectManager.addSourceRoot(project, scope, Language.JAVA_FAMILY, generatedSourcesDirectory.toAbsolutePath());
+        /*
+         * Reminder: we don't invoke `toAbsolutePath()` in the compiler plugin because the paths are rarely relative
+         * to the current directory. They are usually relative to a source or target directory and should have been
+         * resolved before this point. But if we still see a relative file, keeping them relative avoids a false
+         * impression that they have been resolved.
+         */
+        projectManager.addSourceRoot(project, scope, Language.JAVA_FAMILY, generatedSourcesDirectory);
         if (logger.isDebugEnabled()) {
             var sb = new StringBuilder("Adding \"")
                     .append(generatedSourcesDirectory)
