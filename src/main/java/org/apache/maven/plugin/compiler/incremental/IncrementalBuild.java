@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.maven.plugin.compiler;
+package org.apache.maven.plugin.compiler.incremental;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -36,170 +36,19 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.stream.Stream;
 
-import org.apache.maven.api.plugin.MojoException;
+import org.apache.maven.plugin.compiler.AbstractCompilerMojo;
+import org.apache.maven.plugin.compiler.Options;
+import org.apache.maven.plugin.compiler.SourceDirectory;
+import org.apache.maven.plugin.compiler.SourceFile;
 
 /**
  * Helper methods to support incremental builds.
  */
-final class IncrementalBuild {
-    /**
-     * Elements to take in consideration when deciding whether to recompile a file.
-     *
-     * @see AbstractCompilerMojo#rebuildStrategy
-     */
-    enum Aspect {
-        /**
-         * Recompile all source files if the compiler options changed.
-         * Changes are detected on a <i>best-effort</i> basis only.
-         */
-        OPTIONS(Set.of()),
-
-        /**
-         * Recompile all source files if at least one dependency (JAR file) changed since the last build.
-         * This check is based on the last modification times of JAR files.
-         *
-         * <h4>Implementation note</h4>
-         * The checks use information about the previous build saved in {@code target/…/*.cache} files.
-         * Deleting those files cause a recompilation of all sources.
-         */
-        DEPENDENCIES(Set.of()),
-
-        /**
-         * Recompile source files modified since the last build.
-         * In addition, if a source file has been deleted, then all source files are recompiled.
-         * This check is based on the last modification times of source files,
-         * not on the existence or modification times of the {@code *.class} files.
-         *
-         * <p>It is usually not needed to specify both {@code SOURCES} and {@link #CLASSES}.
-         * But doing so is not forbidden.</p>
-         *
-         * <h4>Implementation note</h4>
-         * The checks use information about the previous build saved in {@code target/…/*.cache} files.
-         * Deleting those files cause a recompilation of all sources.
-         */
-        SOURCES(Set.of()),
-
-        /**
-         * Recompile source files ({@code *.java}) associated to no output file ({@code *.class})
-         * or associated to an output file older than the source. This algorithm does not check
-         * if a source file has been removed, potentially leaving non-recompiled classes with
-         * references to classes that no longer exist.
-         *
-         * <p>It is usually not needed to specify both {@link #SOURCES} and {@code CLASSES}.
-         * But doing so is not forbidden.</p>
-         *
-         * <h4>Implementation note</h4>
-         * This check does not use or generate any {@code *.cache} file.
-         */
-        CLASSES(Set.of()),
-
-        /**
-         * Recompile modules and let the compiler decides which individual files to recompile.
-         * The compiler plugin does not enumerate the source files to recompile (actually, it does not scan at all the
-         * source directories). Instead, it only specifies the module to recompile using the {@code --module} option.
-         * The Java compiler will scan the source directories itself and compile only those source files that are newer
-         * than the corresponding files in the output directory.
-         *
-         * <p>This option is available only at the following conditions:</p>
-         * <ul>
-         *   <li>All sources of the project to compile are modules in the Java sense.</li>
-         *   <li>{@link #SOURCES}, {@link #CLASSES}, {@link #REBUILD_ON_ADD} and  {@link #REBUILD_ON_CHANGE}
-         *       aspects are not used.</li>
-         *   <li>There is no include/exclude filter.</li>
-         * </ul>
-         */
-        MODULES(Set.of(SOURCES, CLASSES)),
-
-        /**
-         * Modifier for recompiling all source files when the addition of a new file is detected.
-         * This flag is effective only when used together with {@link #SOURCES} or {@link #CLASSES}.
-         * When used with {@link #CLASSES}, it provides a way to detect class renaming
-         * (this is not needed with {@link #SOURCES} for detecting renaming).
-         */
-        REBUILD_ON_ADD(Set.of(MODULES)),
-
-        /**
-         * Modifier for recompiling all source files when a change is detected in at least one source file.
-         * This flag is effective only when used together with {@link #SOURCES} or {@link #CLASSES}.
-         * It does not rebuild when a new source file is added without change in other files,
-         * unless {@link #REBUILD_ON_ADD} is also specified.
-         */
-        REBUILD_ON_CHANGE(REBUILD_ON_ADD.excludes),
-
-        /**
-         * The compiler plugin unconditionally specifies all sources to the Java compiler.
-         * This aspect is mutually exclusive with all other aspects.
-         */
-        NONE(Set.of(OPTIONS, DEPENDENCIES, SOURCES, CLASSES, REBUILD_ON_ADD, REBUILD_ON_CHANGE, MODULES));
-
-        /**
-         * If this aspect is mutually exclusive with other aspects, the excluded aspects.
-         */
-        private final Set<Aspect> excludes;
-
-        /**
-         * Creates a new enumeration value.
-         *
-         * @param excludes the aspects that are mutually exclusive with this aspect
-         */
-        Aspect(Set<Aspect> excludes) {
-            this.excludes = excludes;
-        }
-
-        /**
-         * Returns the name in lower-case, for producing error message.
-         */
-        @Override
-        public String toString() {
-            return name().toLowerCase(Locale.US);
-        }
-
-        /**
-         * Parses a comma-separated list of aspects.
-         *
-         * @param values the plugin parameter to parse as a comma-separated list
-         * @return the aspects which, when modified, should cause a partial or full rebuild
-         * @throws MojoException if a value is not recognized, or if mutually exclusive values are specified
-         */
-        static EnumSet<Aspect> parse(final String values) {
-            var aspects = EnumSet.noneOf(Aspect.class);
-            for (String value : values.split(",")) {
-                value = value.trim();
-                try {
-                    aspects.add(valueOf(value.toUpperCase(Locale.US).replace('-', '_')));
-                } catch (IllegalArgumentException e) {
-                    var sb = new StringBuilder(256)
-                            .append("Illegal incremental build setting: \"")
-                            .append(value);
-                    String s = "\". Valid values are ";
-                    for (Aspect aspect : values()) {
-                        sb.append(s).append(aspect);
-                        s = ", ";
-                    }
-                    throw new CompilationFailureException(sb.append('.').toString(), e);
-                }
-            }
-            for (Aspect aspect : aspects) {
-                for (Aspect exclude : aspect.excludes) {
-                    if (aspects.contains(exclude)) {
-                        throw new CompilationFailureException("Illegal incremental build setting: \"" + aspect
-                                + "\" and \"" + exclude + "\" are mutually exclusive.");
-                    }
-                }
-            }
-            if (aspects.isEmpty()) {
-                throw new CompilationFailureException("Incremental build setting cannot be empty.");
-            }
-            return aspects;
-        }
-    }
-
+public final class IncrementalBuild {
     /**
      * The options for following links. An empty array means that links will be followed.
      */
@@ -304,53 +153,57 @@ final class IncrementalBuild {
     /**
      * Whether to recompile all source files if a file addition is detected.
      *
-     * @see Aspect#REBUILD_ON_ADD
+     * @see RebuildStrategy#REBUILD_ON_ADD
      */
     private final boolean rebuildOnAdd;
 
     /**
      * Whether to recompile all source files if at least one source changed.
      *
-     * @see Aspect#REBUILD_ON_CHANGE
+     * @see RebuildStrategy#REBUILD_ON_CHANGE
      */
     private final boolean rebuildOnChange;
 
     /**
      * Whether to provide more details about why a module is rebuilt.
      */
-    final boolean showCompilationChanges;
+    @SuppressWarnings("checkstyle:VisibilityModifier")
+    public final boolean showCompilationChanges;
 
     /**
      * Creates a new helper for an incremental build.
      *
-     * @param mojo the MOJO which is compiling source code
-     * @param sourceFiles all source files
+     * @param sourceFiles    all source files
      * @param saveSourceList whether to save the list of source files in the cache
-     * @param configuration the compiler options
-     * @param aspects result of {@link Aspect#parse(String)}
+     * @param cacheFile      name of the file where to store the list of source files and the list of files created by the compiler
+     * @param staleMillis    the granularity in milliseconds to use for comparing modification times
+     * @param configuration  the compiler options
+     * @param aspects        result of {@link RebuildStrategy#parse(String)}
+     * @param showCompilationChanges whether to provide more details about why a module is rebuilt
      * @throws IOException if the parent directory cannot be created
      */
-    IncrementalBuild(
-            AbstractCompilerMojo mojo,
-            List<SourceFile> sourceFiles,
-            boolean saveSourceList,
-            Options configuration,
-            EnumSet<Aspect> aspects)
+    public IncrementalBuild(
+            final List<SourceFile> sourceFiles,
+            final boolean saveSourceList,
+            final Path cacheFile,
+            final long staleMillis,
+            final Options configuration,
+            final EnumSet<RebuildStrategy> aspects,
+            final boolean showCompilationChanges)
             throws IOException {
         this.sourceFiles = sourceFiles;
         this.saveSourceList = saveSourceList;
-        cacheFile = mojo.mojoStatusPath;
-        if (cacheFile != null) {
-            // Should never be null, but it has been observed to happen with some Maven versions.
+        this.staleMillis = staleMillis;
+        this.cacheFile = cacheFile;
+        if (cacheFile != null) { // Should never be null, but it has been observed to happen with some Maven versions.
             Files.createDirectories(cacheFile.getParent());
         }
-        showCompilationChanges = mojo.showCompilationChanges;
+        this.showCompilationChanges = showCompilationChanges;
         buildTime = System.currentTimeMillis();
         previousBuildTime = buildTime;
-        staleMillis = mojo.staleMillis;
-        rebuildOnAdd = aspects.contains(Aspect.REBUILD_ON_ADD);
-        rebuildOnChange = aspects.contains(Aspect.REBUILD_ON_CHANGE);
-        optionsHash = configuration.options.hashCode();
+        rebuildOnAdd = aspects.contains(RebuildStrategy.REBUILD_ON_ADD);
+        rebuildOnChange = aspects.contains(RebuildStrategy.REBUILD_ON_CHANGE);
+        optionsHash = configuration.optionsHash();
     }
 
     /**
@@ -412,7 +265,7 @@ final class IncrementalBuild {
                 for (SourceFile source : sourceFiles) {
                     final Path sourceFile = source.file;
                     final Path outputFile = source.getOutputFile();
-                    boolean sameSrcDir = Objects.equals(srcDir, srcDir = source.directory.root);
+                    boolean sameSrcDir = Objects.equals(srcDir, srcDir = source.directory.getSourceDirectory());
                     boolean sameTgtDir = Objects.equals(tgtDir, tgtDir = source.directory.getOutputDirectory());
                     boolean sameOutput = source.isStandardOutputFile();
                     boolean omitted = Files.notExists(outputFile);
@@ -549,9 +402,9 @@ final class IncrementalBuild {
      * @return {@code null} if the project does not need to be rebuilt, otherwise a message saying why to rebuild
      * @throws IOException if an error occurred while deleting output files of the previous build
      *
-     * @see Aspect#SOURCES
+     * @see RebuildStrategy#SOURCES
      */
-    String inputFileTreeChanges() throws IOException {
+    public String inputFileTreeChanges() throws IOException {
         final Map<Path, SourceInfo> previousBuild;
         try {
             previousBuild = loadCache();
@@ -643,9 +496,9 @@ final class IncrementalBuild {
      * @return {@code null} if the project does not need to be rebuilt, otherwise a message saying why to rebuild
      * @throws IOException if an error occurred while scanning the directories
      *
-     * @see Aspect#DEPENDENCIES
+     * @see RebuildStrategy#DEPENDENCIES
      */
-    String dependencyChanges(Iterable<Collection<Path>> dependencies, Collection<String> fileExtensions)
+    public String dependencyChanges(Iterable<Collection<Path>> dependencies, Collection<String> fileExtensions)
             throws IOException {
         if (!cacheLoaded) {
             loadCache();
@@ -693,9 +546,9 @@ final class IncrementalBuild {
      * @return {@code null} if the project does not need to be rebuilt, otherwise a message saying why to rebuild
      * @throws IOException if an error occurred while loading the cache file
      *
-     * @see Aspect#OPTIONS
+     * @see RebuildStrategy#OPTIONS
      */
-    String optionChanges() throws IOException {
+    public String optionChanges() throws IOException {
         if (!cacheLoaded) {
             loadCache();
         }
@@ -728,9 +581,9 @@ final class IncrementalBuild {
      * @return {@code null} if the project does not need to be rebuilt, otherwise a message saying why to rebuild
      * @throws IOException if an error occurred while reading the time stamp of an output file
      *
-     * @see Aspect#CLASSES
+     * @see RebuildStrategy#CLASSES
      */
-    String markNewOrModifiedSources() throws IOException {
+    public String markNewOrModifiedSources() throws IOException {
         for (SourceFile source : sourceFiles) {
             if (!source.isNewOrModified) {
                 // Check even if `source.ignoreModification` is true.
@@ -767,7 +620,7 @@ final class IncrementalBuild {
      *
      * @return new or modified source files, or an empty list if none
      */
-    List<SourceFile> getModifiedSources() {
+    public List<SourceFile> getModifiedSources() {
         return sourceFiles.stream().filter((s) -> s.isNewOrModified).toList();
     }
 
@@ -778,7 +631,7 @@ final class IncrementalBuild {
      *
      * @param sourceFiles return value of {@link #getModifiedSources()}.
      */
-    static boolean isEmptyOrIgnorable(List<SourceFile> sourceFiles) {
+    public static boolean isEmptyOrIgnorable(List<SourceFile> sourceFiles) {
         return sourceFiles.stream().allMatch(SourceFile::isEmptyOrIgnorable);
     }
 }

@@ -79,6 +79,7 @@ import org.apache.maven.api.services.MessageBuilderFactory;
 import org.apache.maven.api.services.PathMatcherFactory;
 import org.apache.maven.api.services.ProjectManager;
 import org.apache.maven.api.services.ToolchainManager;
+import org.apache.maven.plugin.compiler.incremental.RebuildStrategy;
 
 import static org.apache.maven.plugin.compiler.SourceDirectory.CLASS_FILE_SUFFIX;
 import static org.apache.maven.plugin.compiler.SourceDirectory.MODULE_INFO;
@@ -702,22 +703,17 @@ public abstract class AbstractCompilerMojo implements Mojo {
      *
      * @throws MojoException if a value is not recognized, or if mutually exclusive values are specified
      */
-    final EnumSet<IncrementalBuild.Aspect> rebuildStrategyConfiguration() {
+    final EnumSet<RebuildStrategy> rebuildStrategyConfiguration() {
         if (isAbsent(rebuildStrategy)) {
             if (useIncrementalCompilation != null) {
                 return useIncrementalCompilation
                         ? EnumSet.of(
-                                IncrementalBuild.Aspect.DEPENDENCIES,
-                                IncrementalBuild.Aspect.SOURCES,
-                                IncrementalBuild.Aspect.REBUILD_ON_ADD)
-                        : EnumSet.of(IncrementalBuild.Aspect.CLASSES);
+                                RebuildStrategy.DEPENDENCIES, RebuildStrategy.SOURCES, RebuildStrategy.REBUILD_ON_ADD)
+                        : EnumSet.of(RebuildStrategy.CLASSES);
             }
-            return EnumSet.of(
-                    IncrementalBuild.Aspect.OPTIONS,
-                    IncrementalBuild.Aspect.DEPENDENCIES,
-                    IncrementalBuild.Aspect.SOURCES);
+            return EnumSet.of(RebuildStrategy.OPTIONS, RebuildStrategy.DEPENDENCIES, RebuildStrategy.SOURCES);
         }
-        return IncrementalBuild.Aspect.parse(rebuildStrategy);
+        return RebuildStrategy.parse(rebuildStrategy);
     }
 
     /**
@@ -730,16 +726,16 @@ public abstract class AbstractCompilerMojo implements Mojo {
      * @param aspects the configuration to amend if an annotation processor is found
      * @param dependencyTypes the type of dependencies, for checking if any of them is a processor path
      */
-    final void amendRebuildStrategy(EnumSet<IncrementalBuild.Aspect> aspects, Set<PathType> dependencyTypes) {
+    final void amendRebuildStrategy(EnumSet<RebuildStrategy> aspects, Set<PathType> dependencyTypes) {
         if (isAbsent(rebuildStrategy) && hasAnnotationProcessor(dependencyTypes)) {
             if (isAbsent(proc) && !isVersionEqualOrNewer(RELEASE_23)) {
                 // Case when `hasAnnotationProcessor(…)` cannot decide for sure.
                 // Apply an intermediate strategy between "no processor" and "processor for sure".
-                aspects.add(IncrementalBuild.Aspect.REBUILD_ON_ADD);
-                aspects.add(IncrementalBuild.Aspect.REBUILD_ON_CHANGE);
+                aspects.add(RebuildStrategy.REBUILD_ON_ADD);
+                aspects.add(RebuildStrategy.REBUILD_ON_CHANGE);
             } else {
                 aspects.clear();
-                aspects.add(IncrementalBuild.Aspect.NONE);
+                aspects.add(RebuildStrategy.NONE);
             }
         }
     }

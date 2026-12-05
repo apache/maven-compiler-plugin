@@ -54,6 +54,8 @@ import org.apache.maven.api.plugin.Log;
 import org.apache.maven.api.plugin.MojoException;
 import org.apache.maven.api.services.DependencyResolverResult;
 import org.apache.maven.api.services.MavenException;
+import org.apache.maven.plugin.compiler.incremental.IncrementalBuild;
+import org.apache.maven.plugin.compiler.incremental.RebuildStrategy;
 
 /**
  * A task which configures and executes a Java tool such as the Java compiler.
@@ -167,7 +169,7 @@ public class ToolExecutor {
      * @see AbstractCompilerMojo#rebuildStrategy
      * @see AbstractCompilerMojo#useIncrementalCompilation
      */
-    private final EnumSet<IncrementalBuild.Aspect> incrementalBuildConfig;
+    private final EnumSet<RebuildStrategy> incrementalBuildConfig;
 
     /**
      * The incremental build to save if the build succeed.
@@ -240,7 +242,7 @@ public class ToolExecutor {
          * skip the build if there is no source code to compile. We want arguments to be verified first
          * in order to warn about possible configuration problems.
          */
-        if (incrementalBuildConfig.contains(IncrementalBuild.Aspect.MODULES)) {
+        if (incrementalBuildConfig.contains(RebuildStrategy.MODULES)) {
             boolean hasNoFileMatchers = mojo.hasNoFileMatchers();
             for (SourceDirectory root : sourceDirectories) {
                 if (root.moduleName == null) {
@@ -365,13 +367,19 @@ public class ToolExecutor {
      */
     public boolean applyIncrementalBuild(final AbstractCompilerMojo mojo, final Options configuration)
             throws IOException {
-        final boolean checkSources = incrementalBuildConfig.contains(IncrementalBuild.Aspect.SOURCES);
-        final boolean checkClasses = incrementalBuildConfig.contains(IncrementalBuild.Aspect.CLASSES);
-        final boolean checkDepends = incrementalBuildConfig.contains(IncrementalBuild.Aspect.DEPENDENCIES);
-        final boolean checkOptions = incrementalBuildConfig.contains(IncrementalBuild.Aspect.OPTIONS);
+        final boolean checkSources = incrementalBuildConfig.contains(RebuildStrategy.SOURCES);
+        final boolean checkClasses = incrementalBuildConfig.contains(RebuildStrategy.CLASSES);
+        final boolean checkDepends = incrementalBuildConfig.contains(RebuildStrategy.DEPENDENCIES);
+        final boolean checkOptions = incrementalBuildConfig.contains(RebuildStrategy.OPTIONS);
         if (checkSources | checkClasses | checkDepends | checkOptions) {
-            incrementalBuild =
-                    new IncrementalBuild(mojo, sourceFiles, checkSources, configuration, incrementalBuildConfig);
+            incrementalBuild = new IncrementalBuild(
+                    sourceFiles,
+                    checkSources,
+                    mojo.mojoStatusPath,
+                    mojo.staleMillis,
+                    configuration,
+                    incrementalBuildConfig,
+                    mojo.showCompilationChanges);
             String causeOfRebuild = null;
             if (checkSources) {
                 // Should be first, because this method deletes output files of removed sources.
