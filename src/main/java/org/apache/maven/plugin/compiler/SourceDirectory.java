@@ -43,21 +43,21 @@ import org.apache.maven.api.Version;
  *
  * @author Martin Desruisseaux
  */
-final class SourceDirectory {
+public final class SourceDirectory {
     /**
      * The module-info filename, without extension.
      */
     static final String MODULE_INFO = "module-info";
 
     /**
-     * File suffix of source code.
+     * File suffix of Java source code.
      */
-    static final String JAVA_FILE_SUFFIX = ".java";
+    public static final String JAVA_FILE_SUFFIX = ".java";
 
     /**
-     * File suffix of compiler classes.
+     * File suffix of Java compiled classes.
      */
-    static final String CLASS_FILE_SUFFIX = ".class";
+    public static final String CLASS_FILE_SUFFIX = ".class";
 
     /**
      * The root directory of all source files. Whether the path is relative or absolute depends on the paths given to
@@ -65,6 +65,8 @@ final class SourceDirectory {
      * This class preserves the relative/absolute characteristic of the user-specified directories in order to behave
      * as intended by users in operations such as {@linkplain Path#relativize relativization}, especially in regard of
      * symbolic links. In practice, this path is often an absolute path.
+     *
+     * @see #getSourceDirectory()
      */
     final Path root;
 
@@ -338,9 +340,8 @@ final class SourceDirectory {
     }
 
     /**
-     * Path to the {@code module-info.java} source file, or empty if none.
-     * This information is accurate only after {@link PathFilter} finished
-     * to walk through all source files in a directory.
+     * {@return the path to the {@code module-info.java} source file if it exists}
+     * This information is accurate only after the plugin finished to walk through all source files in a directory.
      */
     public Optional<Path> getModuleInfo() {
         return Optional.ofNullable(moduleInfo);
@@ -355,6 +356,15 @@ final class SourceDirectory {
      */
     public Optional<SourceVersion> getSpecificVersion() {
         return Optional.ofNullable(isVersioned ? release : null);
+    }
+
+    /**
+     * {@return the root directory of all source files}
+     * The path may be relative or absolute, depending how user specified the directory.
+     * In practice, this path is often an absolute path.
+     */
+    public Path getSourceDirectory() {
+        return root;
     }
 
     /**

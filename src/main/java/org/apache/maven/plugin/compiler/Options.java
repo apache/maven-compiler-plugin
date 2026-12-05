@@ -431,4 +431,15 @@ public final class Options {
         }
         return out.toString();
     }
+
+    /**
+     * Returns a hash code for the options. This is used by incremental builds for detecting
+     * whether the compiler options have changed, in which case all files will be recompiled.
+     * The hash code algorithm may change in any future version without notice.
+     *
+     * @return hash code of options for change detection.
+     */
+    public int optionsHash() {
+        return options.hashCode();
+    }
 }
