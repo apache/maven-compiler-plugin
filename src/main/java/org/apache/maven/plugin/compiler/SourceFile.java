@@ -29,34 +29,38 @@ import java.nio.file.attribute.BasicFileAttributes;
  *
  * @author Martin Desruisseaux
  */
-final class SourceFile {
+@SuppressWarnings("checkstyle:VisibilityModifier")
+public final class SourceFile {
     /**
      * The root directory which was walked for obtaining this file.
      */
-    final SourceDirectory directory;
+    public final SourceDirectory directory;
 
     /**
      * The source file found by walking under the directory.
      * This path is already resolved relative to {@link SourceDirectory#root}.
      */
-    final Path file;
+    public final Path file;
 
     /**
      * The time this file object was last modified, in milliseconds since January 1, 1970.
      */
-    final long lastModified;
+    public final long lastModified;
 
     /**
      * Whether this source file is empty.
+     *
+     * @see #isEmptyOrIgnorable()
      */
-    final boolean isEmpty;
+    private final boolean isEmpty;
 
     /**
      * Whether this source has been flagged as new or modified since the last build.
-     *
-     * @see IncrementalBuildHelper#inputFileTreeChanges
+     * This flag is read and written by {@link org.apache.maven.plugin.compiler.incremental.IncrementalBuild}.
+     * It controls whether to recompile this source file and can be set to {@code true} even if this file was
+     * not modified directly. For example, the modification may be in a dependency.
      */
-    boolean isNewOrModified;
+    public boolean isNewOrModified;
 
     /**
      * Whether to ignore this file for incremental build calculation.
@@ -67,9 +71,10 @@ final class SourceFile {
      * set to {@code true} if a modification is detected, because we want this file to be included in
      * compilation unit if a compilation is decided for another reason than a change of this file.</p>
      *
+     * @see #isEmptyOrIgnorable()
      * @see AbstractCompilerMojo#getIncrementalExcludes()
      */
-    final boolean ignoreModification;
+    public final boolean ignoreModification;
 
     /**
      * The path of the {@code .class} file, created when first requested.
@@ -102,7 +107,7 @@ final class SourceFile {
      * from the compiler, maybe via the {@link javax.tools.JavaFileManager#getFileForOutput} method.
      * Then, {@link #getOutputFile} should compare that value with the inferred one and set a flag.</p>
      */
-    boolean isStandardOutputFile() {
+    public boolean isStandardOutputFile() {
         // The constants below must match the ones in `IncrementalBuild.SourceInfo`.
         return SourceDirectory.JAVA_FILE_SUFFIX.equals(directory.fileKind.extension)
                 && SourceDirectory.CLASS_FILE_SUFFIX.equals(directory.outputFileKind.extension);
@@ -113,18 +118,18 @@ final class SourceFile {
      * A source file is ignorable if its modification is explicitly ignored,
      * or if the source file is empty and no corresponding output file exists.
      */
-    boolean isEmptyOrIgnorable() {
+    public boolean isEmptyOrIgnorable() {
         return ignoreModification || (isEmpty && Files.notExists(getOutputFile()));
     }
 
     /**
      * Returns the file resulting from the compilation of this source file. If the output file has been
      * {@linkplain javax.tools.JavaFileManager#getFileForOutput obtained from the compiler}, that value
-     * if returned. Otherwise, output file is inferred using {@linkplain #toOutputFile heuristic rules}.
+     * is returned. Otherwise, output file is inferred using {@linkplain #toOutputFile heuristic rules}.
      *
      * @return path to the output file
      */
-    Path getOutputFile() {
+    public Path getOutputFile() {
         if (outputFile == null) {
             outputFile = toOutputFile(
                     directory.root,
@@ -153,7 +158,8 @@ final class SourceFile {
      * @param outext extension of the output file, leading dot included
      * @return path to the target file
      */
-    static Path toOutputFile(Path sourceDirectory, Path outputDirectory, Path file, String extension, String outext) {
+    public static Path toOutputFile(
+            Path sourceDirectory, Path outputDirectory, Path file, String extension, String outext) {
         Path output = sourceDirectory.relativize(file);
         String filename = file.getFileName().toString();
         if (filename.endsWith(extension)) {
