@@ -26,6 +26,8 @@ jobs:
     name: Verify
     uses: apache/maven-gh-actions-shared/.github/workflows/maven-verify.yml@v5
     with:
+      jdk-ea: '28-ea'
+      jdk-ea-preview: true
       # maven-args: "-Dinvoker.parallelThreads=2" cannot do this as this generate some concurrent download issues
       jdk-matrix: '[ "8", "21", "25" ]'
       maven4-enabled: true
