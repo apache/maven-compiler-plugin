@@ -70,7 +70,7 @@ under the License.
     <groovy5Version>5.1.4</groovy5Version>
     <mavenVersion>3.9.16</mavenVersion>
     <resolverVersion>1.9.27</resolverVersion>
-    <plexusCompilerVersion>2.18.1</plexusCompilerVersion>
+    <plexusCompilerVersion>2.19.0</plexusCompilerVersion>
 
     <groovyVersion>2.4.21</groovyVersion>
     <groovyEclipseCompilerVersion>3.7.0</groovyEclipseCompilerVersion>
