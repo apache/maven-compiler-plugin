@@ -297,5 +297,16 @@ under the License.
         </pluginManagement>
       </build>
     </profile>
+    <!-- JDK 28 disables ReflectionFactory.newConstructorForSerialization (JDK-8393262), which Objenesis
+         behind Mockito needs; drop once a released Objenesis has easymock/objenesis#555 -->
+    <profile>
+      <id>jdk28-objenesis</id>
+      <activation>
+        <jdk>[28,)</jdk>
+      </activation>
+      <properties>
+        <argLine>-Djdk.reflect.allowNonSerializableConstruction=true</argLine>
+      </properties>
+    </profile>
   </profiles>
 </project>
