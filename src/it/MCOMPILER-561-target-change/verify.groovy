@@ -23,6 +23,9 @@ new File(basedir, 'target/classes/Target.class').withDataInputStream { input ->
   assert input.readUnsignedShort() == 55 // Java 11, after initially targeting Java 8
 }
 
-// The unchanged third build remains up to date.
 def buildLog = new File(basedir, 'build.log').text
+// The changed source/target triggers a recompile.
+assert buildLog.contains('changed compilation target')
+
+// The unchanged third build remains up to date.
 assert buildLog.count('Nothing to compile - all classes are up to date.') == 1

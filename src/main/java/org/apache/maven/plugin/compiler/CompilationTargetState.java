@@ -56,7 +56,7 @@ final class CompilationTargetState {
         try {
             return !Files.readAllLines(stateFile).equals(compilationTarget);
         } catch (IOException e) {
-            log.warn("Error while reading compilation target: " + stateFile);
+            log.warn("Error while reading compilation target: " + stateFile, e);
             return true;
         }
     }
@@ -69,7 +69,7 @@ final class CompilationTargetState {
         try {
             Files.write(stateFile, compilationTarget);
         } catch (IOException e) {
-            log.warn("Error while writing compilation target: " + stateFile);
+            log.warn("Error while writing compilation target: " + stateFile, e);
         }
     }
 }
