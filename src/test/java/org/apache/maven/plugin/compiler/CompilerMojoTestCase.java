@@ -48,6 +48,7 @@ import org.apache.maven.api.services.MessageBuilderFactory;
 import org.apache.maven.api.services.ToolchainManager;
 import org.apache.maven.impl.DefaultMessageBuilderFactory;
 import org.apache.maven.impl.InternalSession;
+import org.apache.maven.plugin.compiler.incremental.RebuildStrategy;
 import org.apache.maven.plugin.compiler.stubs.CompilerStub;
 import org.apache.maven.testing.plugin.Basedir;
 import org.apache.maven.testing.plugin.InjectMojo;
@@ -250,9 +251,9 @@ public class CompilerMojoTestCase {
     public void testCompilerProcOnlyRespectsExplicitIncrementalCompilation() {
         CompilerMojo compileMojo = new CompilerMojo();
         compileMojo.rebuildStrategy = "classes";
-        EnumSet<IncrementalBuild.Aspect> aspects = EnumSet.of(IncrementalBuild.Aspect.CLASSES);
+        EnumSet<RebuildStrategy> aspects = EnumSet.of(RebuildStrategy.CLASSES);
         compileMojo.amendRebuildStrategy(aspects, Set.of(JavaPathType.PROCESSOR_CLASSES));
-        assertEquals(EnumSet.of(IncrementalBuild.Aspect.CLASSES), aspects);
+        assertEquals(EnumSet.of(RebuildStrategy.CLASSES), aspects);
     }
 
     /**
@@ -395,7 +396,7 @@ public class CompilerMojoTestCase {
                     TestCompilerMojo testCompileMojo) {
 
         compileMojo.execute();
-        assertOutputFileExists(compileMojo, SourceDirectory.MODULE_INFO + SourceDirectory.CLASS_FILE_SUFFIX);
+        assertOutputFileExists(compileMojo, SourceDirectory.MODULE_INFO + SourceFile.CLASS_FILE_SUFFIX);
         assertOutputFileExists(compileMojo, "foo", "TestModular.class");
 
         testCompileMojo.execute();

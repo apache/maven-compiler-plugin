@@ -22,9 +22,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-import static org.apache.maven.plugin.compiler.SourceDirectory.CLASS_FILE_SUFFIX;
-import static org.apache.maven.plugin.compiler.SourceDirectory.JAVA_FILE_SUFFIX;
 import static org.apache.maven.plugin.compiler.SourceDirectory.MODULE_INFO;
+import static org.apache.maven.plugin.compiler.SourceFile.CLASS_FILE_SUFFIX;
+import static org.apache.maven.plugin.compiler.SourceFile.JAVA_FILE_SUFFIX;
 
 /**
  * Helper class for the case where a {@code module-info.java} file defined in the tests

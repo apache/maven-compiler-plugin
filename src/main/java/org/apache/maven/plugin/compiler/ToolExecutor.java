@@ -54,6 +54,10 @@ import org.apache.maven.api.plugin.Log;
 import org.apache.maven.api.plugin.MojoException;
 import org.apache.maven.api.services.DependencyResolverResult;
 import org.apache.maven.api.services.MavenException;
+import org.apache.maven.plugin.compiler.incremental.IncrementalBuild;
+import org.apache.maven.plugin.compiler.incremental.IncrementalBuildException;
+import org.apache.maven.plugin.compiler.incremental.OutputFileRecorder;
+import org.apache.maven.plugin.compiler.incremental.RebuildStrategy;
 
 /**
  * A task which configures and executes a Java tool such as the Java compiler.
@@ -167,7 +171,7 @@ public class ToolExecutor {
      * @see AbstractCompilerMojo#rebuildStrategy
      * @see AbstractCompilerMojo#useIncrementalCompilation
      */
-    private final EnumSet<IncrementalBuild.Aspect> incrementalBuildConfig;
+    private final EnumSet<RebuildStrategy> incrementalBuildConfig;
 
     /**
      * The incremental build to save if the build succeed.
@@ -240,17 +244,17 @@ public class ToolExecutor {
          * skip the build if there is no source code to compile. We want arguments to be verified first
          * in order to warn about possible configuration problems.
          */
-        if (incrementalBuildConfig.contains(IncrementalBuild.Aspect.MODULES)) {
+        if (incrementalBuildConfig.contains(RebuildStrategy.MODULES)) {
             boolean hasNoFileMatchers = mojo.hasNoFileMatchers();
             for (SourceDirectory root : sourceDirectories) {
                 if (root.moduleName == null) {
-                    throw new CompilationFailureException("The <rebuildStrategy> value can be \"modules\" "
+                    throw new IncrementalBuildException("The <rebuildStrategy> value can be \"modules\" "
                             + "only if all source directories are Java modules.");
                 }
                 hasNoFileMatchers &= root.includes.isEmpty() && root.excludes.isEmpty();
             }
             if (!hasNoFileMatchers) {
-                throw new CompilationFailureException("Include and exclude filters cannot be specified "
+                throw new IncrementalBuildException("Include and exclude filters cannot be specified "
                         + "when <rebuildStrategy> is set to \"modules\".");
             }
             hasModuleDeclaration = true;
@@ -356,7 +360,7 @@ public class ToolExecutor {
      * to compile. If all source files have been removed, then this method returns {@code false} for notifying the
      * caller that it can skip the build.
      *
-     * <p>If this method is invoked many times, all invocations after this first one have no effect.</p>
+     * <p>If this method is invoked many times, all invocations after the first one have no effect.</p>
      *
      * @param mojo the <abbr>MOJO</abbr> from which to take the incremental build configuration
      * @param configuration the options which should match the options used during the last build
@@ -365,13 +369,19 @@ public class ToolExecutor {
      */
     public boolean applyIncrementalBuild(final AbstractCompilerMojo mojo, final Options configuration)
             throws IOException {
-        final boolean checkSources = incrementalBuildConfig.contains(IncrementalBuild.Aspect.SOURCES);
-        final boolean checkClasses = incrementalBuildConfig.contains(IncrementalBuild.Aspect.CLASSES);
-        final boolean checkDepends = incrementalBuildConfig.contains(IncrementalBuild.Aspect.DEPENDENCIES);
-        final boolean checkOptions = incrementalBuildConfig.contains(IncrementalBuild.Aspect.OPTIONS);
+        final boolean checkSources = incrementalBuildConfig.contains(RebuildStrategy.SOURCES);
+        final boolean checkClasses = incrementalBuildConfig.contains(RebuildStrategy.CLASSES);
+        final boolean checkDepends = incrementalBuildConfig.contains(RebuildStrategy.DEPENDENCIES);
+        final boolean checkOptions = incrementalBuildConfig.contains(RebuildStrategy.OPTIONS);
         if (checkSources | checkClasses | checkDepends | checkOptions) {
-            incrementalBuild =
-                    new IncrementalBuild(mojo, sourceFiles, checkSources, configuration, incrementalBuildConfig);
+            incrementalBuild = new IncrementalBuild(
+                    sourceFiles,
+                    checkSources,
+                    mojo.mojoStatusPath,
+                    mojo.staleMillis,
+                    configuration,
+                    incrementalBuildConfig,
+                    mojo.showCompilationChanges);
             String causeOfRebuild = null;
             if (checkSources) {
                 // Should be first, because this method deletes output files of removed sources.
@@ -394,7 +404,7 @@ public class ToolExecutor {
             } else {
                 isPartialBuild = true;
                 sourceFiles = incrementalBuild.getModifiedSources();
-                if (IncrementalBuild.isEmptyOrIgnorable(sourceFiles)) {
+                if (sourceFiles.stream().allMatch(SourceFile::isEmptyOrIgnorable)) {
                     incrementalBuildConfig.clear(); // Prevent this method to be executed twice.
                     logger.info("Nothing to compile - all classes are up to date.");
                     sourceFiles = List.of();
@@ -413,26 +423,12 @@ public class ToolExecutor {
                     }
                 }
             }
-            if (!(checkSources | checkDepends | checkOptions)) {
-                incrementalBuild.deleteCache();
+            if (!incrementalBuild.useCache()) {
                 incrementalBuild = null;
             }
         }
         incrementalBuildConfig.clear(); // Prevent this method to be executed twice.
         return true;
-    }
-
-    /**
-     * Writes the incremental build cache into the {@code target/maven-status/maven-compiler-plugin/} directory.
-     * This method should be invoked only once. Next invocations after the first one have no effect.
-     *
-     * @throws IOException if an error occurred while writing the cache
-     */
-    private void saveIncrementalBuild() throws IOException {
-        if (incrementalBuild != null) {
-            incrementalBuild.writeCache();
-            incrementalBuild = null;
-        }
     }
 
     /**
@@ -876,7 +872,7 @@ public class ToolExecutor {
          */
         private void omitSourcelessModulesInNewVersion() throws IOException {
             for (var iterator = modulesNotPresentInNewVersion.entrySet().iterator(); iterator.hasNext(); ) {
-                Map.Entry<String, Boolean> entry = iterator.next();
+                final Map.Entry<String, Boolean> entry = iterator.next();
                 if (entry.getValue()) {
                     String moduleName = entry.getKey();
                     Deque<Path> paths = dependencies(JavaPathType.patchModule(moduleName));
@@ -953,6 +949,13 @@ public class ToolExecutor {
                         case PACKAGE_WITH_MODULE, MODULE_SOURCE -> new ModulePathManager(fileManager);
                     };
 
+            final JavaFileManager recorder;
+            if (IncrementalBuild.needOutputFileRecorder(incrementalBuild) && !(compiler instanceof ForkedTool)) {
+                recorder = new OutputFileRecorder(fileManager, sourceFiles);
+            } else {
+                recorder = fileManager;
+            }
+
             // Compile each release version in order (base version first for multi-release projects).
             for (final SourcesForRelease unit : units) {
                 configuration.setRelease(unit.getReleaseString());
@@ -969,7 +972,7 @@ public class ToolExecutor {
                 if (!unit.files.isEmpty()) {
                     Iterable<? extends JavaFileObject> sources = fileManager.getJavaFileObjectsFromPaths(unit.files);
                     JavaCompiler.CompilationTask task;
-                    task = compiler.getTask(otherOutput, fileManager, listener, configuration.options, null, sources);
+                    task = compiler.getTask(otherOutput, recorder, listener, configuration.options, null, sources);
                     success = task.call();
                     if (!success) {
                         break;
@@ -985,8 +988,9 @@ public class ToolExecutor {
         if (listener instanceof DiagnosticLogger diagnostic) {
             diagnostic.logSummary();
         }
-        if (success) {
-            saveIncrementalBuild();
+        if (success && incrementalBuild != null) {
+            incrementalBuild.writeCache();
+            incrementalBuild = null;
         }
         return success;
     }
