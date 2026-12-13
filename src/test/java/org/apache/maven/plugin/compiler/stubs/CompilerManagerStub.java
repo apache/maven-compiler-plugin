@@ -18,6 +18,7 @@
  */
 package org.apache.maven.plugin.compiler.stubs;
 
+import org.codehaus.plexus.compiler.Compiler;
 import org.codehaus.plexus.compiler.manager.CompilerManager;
 
 /**
@@ -35,7 +36,7 @@ public class CompilerManagerStub implements CompilerManager {
     }
 
     @Override
-    public org.codehaus.plexus.compiler.Compiler getCompiler(String compilerId) {
+    public Compiler getCompiler(String compilerId) {
         return new CompilerStub(shouldFail);
     }
 }
