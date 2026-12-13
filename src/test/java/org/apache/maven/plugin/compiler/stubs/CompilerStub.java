@@ -22,6 +22,7 @@ import java.io.File;
 import java.io.IOException;
 import java.util.Collections;
 
+import org.codehaus.plexus.compiler.Compiler;
 import org.codehaus.plexus.compiler.CompilerConfiguration;
 import org.codehaus.plexus.compiler.CompilerException;
 import org.codehaus.plexus.compiler.CompilerMessage;
@@ -31,7 +32,7 @@ import org.codehaus.plexus.compiler.CompilerResult;
 /**
  * @author Edwin Punzalan
  */
-public class CompilerStub implements org.codehaus.plexus.compiler.Compiler {
+public class CompilerStub implements Compiler {
     private boolean shouldFail;
 
     public CompilerStub() {
