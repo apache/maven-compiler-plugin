@@ -24,6 +24,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
+import org.apache.maven.api.DependencyCoordinates;
 import org.apache.maven.api.Exclusion;
 import org.apache.maven.api.Project;
 import org.apache.maven.api.Session;
@@ -85,7 +86,7 @@ public final class DependencyCoordinate {
      * @param session the current build session instance
      * @return this coordinate as Maven API
      */
-    org.apache.maven.api.DependencyCoordinates toCoordinate(Project project, Session session) {
+    DependencyCoordinates toCoordinate(Project project, Session session) {
         return session.getService(DependencyCoordinatesFactory.class)
                 .create(DependencyCoordinatesFactoryRequest.builder()
                         .session(session)
@@ -106,7 +107,7 @@ public final class DependencyCoordinate {
             if (classifier == null) {
                 classifier = ""; // Needed for comparison with dep.getClassifier() because of method contract.
             }
-            List<org.apache.maven.api.DependencyCoordinates> managedDependencies = project.getManagedDependencies();
+            List<DependencyCoordinates> managedDependencies = project.getManagedDependencies();
             return findManagedVersion(managedDependencies)
                     .orElseThrow(() -> new CompilationFailureException(String.format(
                             "Cannot find version for annotation processor path '%s'.%nThe version needs to be either"
@@ -115,7 +116,7 @@ public final class DependencyCoordinate {
         }
     }
 
-    private Optional<String> findManagedVersion(List<org.apache.maven.api.DependencyCoordinates> managedDependencies) {
+    private Optional<String> findManagedVersion(List<DependencyCoordinates> managedDependencies) {
         return managedDependencies.stream()
                 .filter(dep -> Objects.equals(dep.getGroupId(), groupId)
                         && Objects.equals(dep.getArtifactId(), artifactId)
