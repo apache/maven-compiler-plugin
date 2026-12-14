@@ -588,18 +588,9 @@ public abstract class AbstractCompilerMojo implements Mojo {
 
     /**
      * The strategy for selecting which files to compile.
-     * The value can be {@code dependencies}, {@code sources}, {@code classes}, {@code rebuild-on-change},
-     * {@code rebuild-on-add}, {@code modules} or {@code none}.<p>
-     *
-     * <strong>This is not yet as reliable as the incremental
-     * compilation provided by some IDEs.</strong> It provides an approximation based on the timestamps of
-     * source files. The current algorithms detect only direct changes — recompiling only modified source files —
-     * but a future version may add an option for tracking classes that depend on a modified class, as done by
-     * some IDEs. It selects a strategy to <i>detect changes</i> and decide whether
-     * to recompile the whole sub-project or only some source files. In the default configuration (no annotation
-     * processors, Java &ge; 23), only the modified source files are recompiled. A full rebuild is triggered
-     * by a compiler option change, a dependency JAR change, or annotation processor presence. See the
-     * values and the Default value section below.
+     * The value can be {@code dependencies}, {@code sources}, {@code classes},
+     * {@code rebuild-on-add}, {@code rebuild-on-remove}, {@code rebuild-on-change},
+     * {@code modules} or {@code none}.
      *
      * <p><b>{@code options}:</b>
      * recompile all source files if the compiler options changed.
@@ -610,8 +601,7 @@ public abstract class AbstractCompilerMojo implements Mojo {
      * This check is based on the last modification times of JAR files.</p>
      *
      * <p><b>{@code sources}:</b>
-     * recompile source files modified since the last build.
-     * In addition, if a source file has been deleted, then all source files are recompiled.
+     * recompile source files modified since the last build, or using a modified source file.
      * This check is based on the modification times of source files
      * rather than the modification times of the {@code *.class} files.</p>
      *
@@ -619,7 +609,8 @@ public abstract class AbstractCompilerMojo implements Mojo {
      * recompile source files ({@code *.java}) associated to no output file ({@code *.class})
      * or associated to an output file older than the source. This algorithm does not check
      * if a source file has been removed, potentially leaving non-recompiled classes with
-     * references to classes that no longer exist.</p>
+     * references to classes that no longer exist. It also does not check for unmodified
+     * source files to be recompiled transitively, because they depend on modified classes.</p>
      *
      * <p>The {@code sources} and {@code classes} values are partially redundant,
      * doing the same work in different ways. It is usually not necessary to specify those two values.
@@ -639,6 +630,10 @@ public abstract class AbstractCompilerMojo implements Mojo {
      * When used with {@code classes}, it provides a way to detect class renaming
      * (this is not needed with {@code sources} for detecting renaming).</p>
      *
+     * <p><b>{@code rebuild-on-remove}:</b>
+     * modifier for recompiling all source files when the removal of a file is detected.
+     * This flag is effective only when used together with {@code sources}.</p>
+     *
      * <p><b>{@code rebuild-on-change}:</b>
      * modifier for recompiling all source files when a change is detected in at least one source file.
      * This flag is effective only when used together with {@code sources} or {@code classes}.
@@ -650,6 +645,7 @@ public abstract class AbstractCompilerMojo implements Mojo {
      * This option is mutually exclusive with all other incremental compilation options.</p>
      *
      * <h4>Limitations</h4>
+     * The {@code sources} build strategy cannot be used with forked compilers.
      * In all cases, the current compiler-plugin does not detect structural changes other than file addition or removal.
      * For example, the plugin does not detect whether a method has been removed in a class.
      *
@@ -684,9 +680,6 @@ public abstract class AbstractCompilerMojo implements Mojo {
 
     /**
      * Whether to enable/disable the change detection that decides when to recompile the sub-project.
-     * Despite the word "incremental", this does not yet provide the same reliability as the incremental
-     * compilation provided by some IDEs. It only detects changes based on timestamps and, depending on
-     * the configuration, recompiles the whole sub-project or only the modified source files.
      *
      * @since 3.1
      *
@@ -707,13 +700,17 @@ public abstract class AbstractCompilerMojo implements Mojo {
      */
     final EnumSet<RebuildStrategy> rebuildStrategyConfiguration() {
         if (isAbsent(rebuildStrategy)) {
-            if (useIncrementalCompilation != null) {
-                return useIncrementalCompilation
-                        ? EnumSet.of(
-                                RebuildStrategy.DEPENDENCIES, RebuildStrategy.SOURCES, RebuildStrategy.REBUILD_ON_ADD)
-                        : EnumSet.of(RebuildStrategy.CLASSES);
+            final EnumSet<RebuildStrategy> strategy;
+            if (useIncrementalCompilation == null) {
+                strategy = EnumSet.of(RebuildStrategy.DEPENDENCIES, RebuildStrategy.OPTIONS);
+            } else if (useIncrementalCompilation) {
+                strategy = EnumSet.of(RebuildStrategy.DEPENDENCIES, RebuildStrategy.REBUILD_ON_ADD);
+            } else {
+                return EnumSet.of(RebuildStrategy.CLASSES);
             }
-            return EnumSet.of(RebuildStrategy.OPTIONS, RebuildStrategy.DEPENDENCIES, RebuildStrategy.SOURCES);
+            // "sources" strategy is not supported with forked compiler.
+            strategy.add(fork ? RebuildStrategy.CLASSES : RebuildStrategy.SOURCES);
+            return strategy;
         }
         return RebuildStrategy.parse(rebuildStrategy);
     }

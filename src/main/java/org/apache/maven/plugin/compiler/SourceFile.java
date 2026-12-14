@@ -18,17 +18,27 @@
  */
 package org.apache.maven.plugin.compiler;
 
+import java.io.File;
 import java.io.IOException;
+import java.lang.constant.ClassDesc;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.stream.Stream;
+
+import org.apache.maven.api.annotations.Nonnull;
 
 /**
  * A single source file, associated with the root directory from which it belong.
  * This class contains also the output file, because this information is needed
  * for determining whether a source file need to be recompiled.
+ *
+ * <p>This class is for internal usage by the compiler plugin only
+ * and may change in any future version without notice.</p>
  *
  * @author Martin Desruisseaux
  */
@@ -90,23 +100,39 @@ public final class SourceFile {
 
     /**
      * The paths of the {@code .class} files, or {@code null} if not yet known.
-     * When the information become known, the array length is usually 1.
-     * Longer arrays may happen if the class contains inner classes.
+     * When the information become known, the collection size is usually 1.
+     * Larger collection may happen if the class contains inner classes.
      *
      * @see #getOutputFiles()
      */
-    private Path[] outputFiles;
+    private Collection<Path> outputFiles;
+
+    /**
+     * The fully qualified names of classes compiled from this source file.
+     * This is related to {@link #outputFiles}, but the collection may be
+     * smaller if some anonymous classes have been omitted.
+     *
+     * @see #getOutputClasses()
+     */
+    private Collection<ClassDesc> outputClasses;
 
     /**
      * {@code true} if the output files were explicitly specified during the current build.
      * If {@code false}, the output files, if non-null, were determined by heuristic rules
      * or were {@linkplain #setPreviousOutputFiles copied from the previous build}.
-     * In the latter cases, the first call to {@link #addOutputFile(Path)} discards those files.
+     * In the latter cases, the first call to {@link #addOutputFile(ClassDesc, Path)} discards those files.
      *
      * @see #getOutputFiles()
-     * @see #addOutputFile(Path)
+     * @see #addOutputFile(ClassDesc, Path)
      */
     private boolean explicitOutputFiles;
+
+    /**
+     * Index of this source file in the cache saved during incremental build.
+     * This field is public for {@link org.apache.maven.plugin.compiler.incremental.IncrementalBuild}
+     * implementation convenience and should not be used by other code.
+     */
+    public int indexInCacheFile;
 
     /**
      * Creates a new source file.
@@ -160,8 +186,9 @@ public final class SourceFile {
             if (outputFiles == null) {
                 return true;
             }
-            if (outputFiles.length == 1) {
-                Path output = directory.getOutputDirectory().resolve(outputFiles[0]);
+            if (outputFiles.size() == 1) {
+                Path output = outputFiles.iterator().next();
+                output = directory.getOutputDirectory().resolve(output);
                 return output.equals(getStandardOutputFile());
             }
         }
@@ -209,16 +236,41 @@ public final class SourceFile {
     }
 
     /**
-     * Returns the files resulting from the compilation of this source file. If the output files have been
-     * {@linkplain javax.tools.StandardJavaFileManager#getJavaFileForOutput obtained from the compiler} or
-     * if they were explicitly declared by calls to {@link #addOutputFile(Path)}, they are returned as-is.
-     * Otherwise, output files are inferred using heuristic rules.
+     * Returns the classes resulting from the compilation of this source file. If the output have been
+     * {@linkplain javax.tools.StandardJavaFileManager#getJavaFileForOutput obtained from the compiler}
+     * or if they were explicitly declared by calls to {@link #addOutputFile(ClassDesc, Path)},
+     * they are returned as-is. Otherwise, output classes are inferred using heuristic rules.
      *
-     * @return paths to the output files, potentially as a direct reference to the internal array — do not modify
+     * @return the output classes, potentially as a direct reference to the internal collection — do not modify
      * @throws IOException if it was necessary to scan the output directory and that operation failed
      */
     @SuppressWarnings("ReturnOfCollectionOrArrayField")
-    public Path[] getOutputFiles() throws IOException {
+    public Collection<ClassDesc> getOutputClasses() throws IOException {
+        if (outputClasses == null) {
+            final Path outputDirectory = directory.getOutputDirectory();
+            outputClasses = getOutputFiles().stream()
+                    .map((Path outputFile) -> {
+                        String name = outputDirectory.relativize(outputFile).toString();
+                        name = name.substring(0, name.lastIndexOf('.')); // Remove ".class" suffix.
+                        name = name.replace(File.separatorChar, '.');
+                        return ClassDesc.of(name);
+                    })
+                    .toList();
+        }
+        return outputClasses;
+    }
+
+    /**
+     * Returns the files resulting from the compilation of this source file. If the output files have been
+     * {@linkplain javax.tools.StandardJavaFileManager#getJavaFileForOutput obtained from the compiler} or
+     * if they were explicitly declared by calls to {@link #addOutputFile(ClassDesc, Path)},
+     * they are returned as-is. Otherwise, output files are inferred using heuristic rules.
+     *
+     * @return paths to the output files, potentially as a direct reference to the internal collection — do not modify
+     * @throws IOException if it was necessary to scan the output directory and that operation failed
+     */
+    @SuppressWarnings("ReturnOfCollectionOrArrayField")
+    public Collection<Path> getOutputFiles() throws IOException {
         if (outputFiles == null) {
             // Heuristic rules, used only if we could not get this information from the compiler.
             final Path output = getStandardOutputFile();
@@ -227,34 +279,25 @@ public final class SourceFile {
                 if (filename.endsWith(CLASS_FILE_SUFFIX)) {
                     final Path parent = output.getParent();
                     if (Files.isDirectory(parent)) {
-                        Path[] files;
+                        final var files = new LinkedHashSet<Path>();
                         final String prefix = filename.substring(0, filename.length() - CLASS_FILE_SUFFIX.length());
                         try (Stream<Path> stream = Files.walk(parent, 1)) {
-                            files = stream.filter((f) -> {
+                            stream.filter((f) -> {
                                         String name = f.getFileName().toString();
                                         return name.startsWith(prefix)
                                                 && name.endsWith(CLASS_FILE_SUFFIX)
                                                 && (name.equals(filename) || name.charAt(prefix.length()) == '$');
                                     })
-                                    .toArray(Path[]::new);
+                                    .forEach(files::add);
                         }
-                        // Verify that the main file is present in the array.
-                        final int n = files.length;
-                        if (n != 0) {
-                            for (Path found : files) {
-                                if (output.equals(found)) {
-                                    return files;
-                                }
-                            }
-                            files = Arrays.copyOf(files, n + 1);
-                            files[n] = output;
-                            outputFiles = files;
-                            return files;
-                        }
+                        // Ensure that the main file is present in the array.
+                        files.add(output);
+                        outputFiles = files;
+                        return files;
                     }
                 }
             }
-            outputFiles = new Path[] {output};
+            outputFiles = Collections.singleton(output); // Slightly more compact than Set.of(…).
         }
         return outputFiles;
     }
@@ -266,38 +309,78 @@ public final class SourceFile {
      * a main class. The order in which output files are declared is not significant: when the information comes
      * from the compiler, nested classes may be declared before their enclosing class. Duplicated values are ignored.
      *
+     * @param classname  name of the generated class
      * @param output an output file of this source
      */
-    public void addOutputFile(final Path output) {
+    public void addOutputFile(@Nonnull final ClassDesc classname, @Nonnull final Path output) {
         if (explicitOutputFiles) {
-            Path[] files = outputFiles;
-            final int n = files.length;
-            for (int i = n; --i >= 0; ) {
-                if (output.equals(files[i])) { // Inefficient O(N²) algorithm, but should be okay for short arrays.
-                    return;
-                }
-            }
-            files = Arrays.copyOf(files, n + 1);
-            files[n] = output;
-            outputFiles = files;
+            outputClasses = append(outputClasses, classname);
+            outputFiles = append(outputFiles, output);
         } else {
-            outputFiles = new Path[] {output}; // May replace heuristic rules.
+            outputClasses = Collections.singleton(classname); // Slightly more compact than Set.of(…).
+            outputFiles = Collections.singleton(output); // May replace heuristic rules.
             explicitOutputFiles = true;
+        }
+    }
+
+    /**
+     * Adds an element in the given collection if not already present. For compactness reason,
+     * {@code SourceFile} uses {@link Collections#singleton(Object)} by default because the vast
+     * majority of {@code .java} source files will have exactly one {@code .class} output file.
+     * We switch to {@link LinkedHashSet} only if necessary (which is what this method does).
+     *
+     * @param <E>      type of element in the collection
+     * @param dest     the collection where to add an element
+     * @param element  the element to add in the collection
+     * @return collection with the element added (if not already present)
+     */
+    private static <E> Collection<E> append(@Nonnull Collection<E> dest, @Nonnull final E element) {
+        final Collection<E> original = dest;
+        if (!(dest instanceof LinkedHashSet<?>)) {
+            dest = new LinkedHashSet<>(dest);
+            // Line below may discard `LinkedHashSet` if not needed for compactness. It should not happen often.
+        }
+        return dest.add(element) ? dest : original;
+    }
+
+    /**
+     * Removes a class (but not its path) which has been identified as anonymous.
+     * The identification of anonymous classes can be done only after compilation,
+     * by parsing the {@code *.class} files. We will not need to track their changes.
+     *
+     * @param classname fully qualified, dot-separated name of the anonymous class to remove
+     */
+    public void removeAnonymousClass(@Nonnull ClassDesc classname) {
+        Collection<ClassDesc> dest = outputClasses;
+        if (dest != null) {
+            if (!(dest instanceof LinkedHashSet<?>)) {
+                dest = new LinkedHashSet<>(dest);
+            }
+            if (dest.remove(classname)) {
+                outputClasses = dest;
+            }
         }
     }
 
     /**
      * Declares the output files that were generated for this source file during the previous build.
      * Those files are used, for example, for checking whether the output files still exist.
-     * If this source file is recompiled, any call to {@link #addOutputFile(Path)} (before of after)
-     * discards the files specified to this method. This is for making sure that the files of removed
-     * classes (e.g., removed inner classes) are not kept.
+     * If this source file is recompiled, any call to {@link #addOutputFile(ClassDesc, Path)}
+     * (before of after this method call) discards the files specified to this method.
+     * This is for making sure that the files of removed classes (e.g., removed inner classes) are not kept.
      *
+     * @param classes names of the generated classes, or {@code null} if unspecified
      * @param files the output files of the previous build, or {@code null} if unspecified
      */
-    public void setPreviousOutputFiles(final Path[] files) {
-        if (files != null && !explicitOutputFiles) {
-            outputFiles = files.clone();
+    @SuppressWarnings("AssignmentToCollectionOrArrayFieldFromParameter")
+    public void setPreviousOutputFiles(final ClassDesc[] classes, final Path[] files) {
+        if (!explicitOutputFiles) {
+            if (classes != null) {
+                outputClasses = List.of(classes);
+            }
+            if (files != null) {
+                outputFiles = List.of(files);
+            }
         }
     }
 

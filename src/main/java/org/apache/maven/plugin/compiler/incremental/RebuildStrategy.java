@@ -48,8 +48,7 @@ public enum RebuildStrategy {
     DEPENDENCIES(Set.of(), true),
 
     /**
-     * Recompile source files modified since the last build.
-     * In addition, if a source file has been deleted, then all source files are recompiled.
+     * Recompile source files modified since the last build, or using a modified source file.
      * This check is based on the last modification times of source files,
      * not on the existence or modification times of the {@code *.class} files.
      *
@@ -66,7 +65,8 @@ public enum RebuildStrategy {
      * Recompile source files ({@code *.java}) associated to no output file ({@code *.class})
      * or associated to an output file older than the source. This algorithm does not check
      * if a source file has been removed, potentially leaving non-recompiled classes with
-     * references to classes that no longer exist.
+     * references to classes that no longer exist. It also does not check for unmodified
+     * source files to be recompiled transitively, because they depend on modified classes.
      *
      * <p>It is usually not needed to specify both {@link #SOURCES} and {@code CLASSES}.
      * But doing so is not forbidden.</p>
@@ -86,8 +86,8 @@ public enum RebuildStrategy {
      * <p>This option is available only at the following conditions:</p>
      * <ul>
      *   <li>All sources of the project to compile are modules in the Java sense.</li>
-     *   <li>{@link #SOURCES}, {@link #CLASSES}, {@link #REBUILD_ON_ADD} and  {@link #REBUILD_ON_CHANGE}
-     *       aspects are not used.</li>
+     *   <li>{@link #SOURCES}, {@link #CLASSES}, {@link #REBUILD_ON_ADD} and {@link #REBUILD_ON_CHANGE}
+     *       strategies are not used.</li>
      *   <li>There is no include/exclude filter.</li>
      * </ul>
      */
@@ -99,7 +99,14 @@ public enum RebuildStrategy {
      * When used with {@link #CLASSES}, it provides a way to detect class renaming
      * (this is not needed with {@link #SOURCES} for detecting renaming).
      */
-    REBUILD_ON_ADD(Set.of(MODULES), true),
+    REBUILD_ON_ADD(Set.of(MODULES), false),
+
+    /**
+     * Modifier for recompiling all source files when the removal of a file is detected.
+     * This flag is effective only when used together with {@link #SOURCES}
+     * (this is not supported by {@link #CLASSES}).
+     */
+    REBUILD_ON_REMOVE(Set.of(MODULES, CLASSES), true),
 
     /**
      * Modifier for recompiling all source files when a change is detected in at least one source file.
@@ -111,12 +118,22 @@ public enum RebuildStrategy {
 
     /**
      * The compiler plugin unconditionally specifies all sources to the Java compiler.
-     * This aspect is mutually exclusive with all other aspects.
+     * This strategy is mutually exclusive with all other strategies.
      */
-    NONE(Set.of(OPTIONS, DEPENDENCIES, SOURCES, CLASSES, REBUILD_ON_ADD, REBUILD_ON_CHANGE, MODULES), false);
+    NONE(
+            Set.of(
+                    OPTIONS,
+                    DEPENDENCIES,
+                    SOURCES,
+                    CLASSES,
+                    REBUILD_ON_ADD,
+                    REBUILD_ON_REMOVE,
+                    REBUILD_ON_CHANGE,
+                    MODULES),
+            false);
 
     /**
-     * If this aspect is mutually exclusive with other aspects, the excluded aspects.
+     * If this strategy is mutually exclusive with other strategies, the excluded strategies.
      */
     private final Set<RebuildStrategy> excludes;
 
@@ -128,7 +145,7 @@ public enum RebuildStrategy {
     /**
      * Creates a new enumeration value.
      *
-     * @param excludes the aspects that are mutually exclusive with this aspect
+     * @param excludes the strategies that are mutually exclusive with this strategy
      * @param useCache whether the strategy requires the use of the cache file
      */
     RebuildStrategy(Set<RebuildStrategy> excludes, boolean useCache) {
@@ -145,41 +162,41 @@ public enum RebuildStrategy {
     }
 
     /**
-     * Parses a comma-separated list of aspects.
+     * Parses a comma-separated list of strategies.
      *
      * @param values the plugin parameter to parse as a comma-separated list
-     * @return the aspects which, when modified, should cause a partial or full rebuild
+     * @return the strategies which, when modified, should cause a partial or full rebuild
      * @throws MojoException if a value is not recognized, or if mutually exclusive values are specified
      */
     public static EnumSet<RebuildStrategy> parse(final String values) {
-        var aspects = EnumSet.noneOf(RebuildStrategy.class);
+        var strategies = EnumSet.noneOf(RebuildStrategy.class);
         for (String value : values.split(",")) {
             value = value.trim();
             try {
-                aspects.add(valueOf(value.toUpperCase(Locale.US).replace('-', '_')));
+                strategies.add(valueOf(value.toUpperCase(Locale.US).replace('-', '_')));
             } catch (IllegalArgumentException e) {
                 var sb = new StringBuilder(256)
                         .append("Illegal incremental build setting: \"")
                         .append(value);
                 String s = "\". Valid values are ";
-                for (RebuildStrategy aspect : values()) {
-                    sb.append(s).append(aspect);
+                for (RebuildStrategy strategy : values()) {
+                    sb.append(s).append(strategy);
                     s = ", ";
                 }
                 throw new IncrementalBuildException(sb.append('.').toString(), e);
             }
         }
-        for (RebuildStrategy aspect : aspects) {
-            for (RebuildStrategy exclude : aspect.excludes) {
-                if (aspects.contains(exclude)) {
-                    throw new IncrementalBuildException("Illegal incremental build setting: \"" + aspect + "\" and \""
+        for (RebuildStrategy strategy : strategies) {
+            for (RebuildStrategy exclude : strategy.excludes) {
+                if (strategies.contains(exclude)) {
+                    throw new IncrementalBuildException("Illegal incremental build setting: \"" + strategy + "\" and \""
                             + exclude + "\" are mutually exclusive.");
                 }
             }
         }
-        if (aspects.isEmpty()) {
+        if (strategies.isEmpty()) {
             throw new IncrementalBuildException("Incremental build setting cannot be empty.");
         }
-        return aspects;
+        return strategies;
     }
 }
