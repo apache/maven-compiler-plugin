@@ -48,6 +48,9 @@ updates:
       # Resolver 2.x is not part of the Maven 3.9 baseline.
       - dependency-name: "org.apache.maven.resolver:*"
         versions: [">= 2.0.0"]
+      # Groovy 6 requires Java 17; the groovy5 profile runs ITs from JDK 11.
+      - dependency-name: "org.apache.groovy:*"
+        versions: [">= 6.0.0"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
