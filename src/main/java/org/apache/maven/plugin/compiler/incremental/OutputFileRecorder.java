@@ -25,6 +25,7 @@ import javax.tools.JavaFileObject;
 import javax.tools.StandardJavaFileManager;
 
 import java.io.IOException;
+import java.lang.constant.ClassDesc;
 import java.nio.file.Path;
 import java.util.Collection;
 import java.util.HashMap;
@@ -103,7 +104,7 @@ public final class OutputFileRecorder extends ForwardingJavaFileManager<Standard
      * Forwards the creation of the output object to the original manager and remembers the result.
      *
      * @param location  the package-oriented location of the output
-     * @param className the binary name of the class
+     * @param className the fully qualified (dot- or slash-separated) class name
      * @param kind      the kind of file, usually {@link JavaFileObject.Kind#CLASS}
      * @param sibling   the source file from which the class is generated, or {@code null} if none
      * @return a file object for output
@@ -112,7 +113,7 @@ public final class OutputFileRecorder extends ForwardingJavaFileManager<Standard
      */
     @Override
     public JavaFileObject getJavaFileForOutput(
-            final Location location, final String className, final JavaFileObject.Kind kind, final FileObject sibling)
+            final Location location, String className, final JavaFileObject.Kind kind, final FileObject sibling)
             throws IOException {
         final JavaFileObject output = super.getJavaFileForOutput(location, className, kind, sibling);
         /*
@@ -124,7 +125,9 @@ public final class OutputFileRecorder extends ForwardingJavaFileManager<Standard
                 Path source = fileManager.asPath(sibling);
                 SourceFile file = sourcesByTheirPaths.get(source.normalize());
                 if (file != null) {
-                    file.addOutputFile(fileManager.asPath(output));
+                    // JavaFileManager javadoc said "For convenience, '.' and '/' are interchangeable".
+                    ClassDesc symbol = ClassDesc.of(className.replace('/', '.'));
+                    file.addOutputFile(symbol, fileManager.asPath(output));
                 }
             } catch (RuntimeException e) {
                 throw new IncrementalBuildException(

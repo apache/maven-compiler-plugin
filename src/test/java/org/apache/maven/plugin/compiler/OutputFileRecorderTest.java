@@ -32,7 +32,6 @@ import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
@@ -207,7 +206,7 @@ public class OutputFileRecorderTest implements OptionChecker {
      * Returns the filenames of the output files of the given source.
      */
     private static Set<String> outputFilenames(final SourceFile source) throws IOException {
-        return Arrays.stream(source.getOutputFiles())
+        return source.getOutputFiles().stream()
                 .map((f) -> f.getFileName().toString())
                 .collect(Collectors.toSet());
     }
@@ -238,7 +237,7 @@ public class OutputFileRecorderTest implements OptionChecker {
         assertEquals(Set.of("Foo.class", "Foo$Inner.class", "Foo$1.class", "Bar.class"), outputFilenames(foo));
         assertEquals(Set.of("NotOther.class"), outputFilenames(other));
         assertEquals(Set.of("Simple.class"), outputFilenames(simple));
-        assertEquals(outputPackage.resolve("NotOther.class"), other.getOutputFiles()[0]);
+        assertEquals(Set.of(outputPackage.resolve("NotOther.class")), other.getOutputFiles());
 
         assertFalse(foo.hasSimpleJavaOutputFile());
         assertFalse(other.hasSimpleJavaOutputFile());
@@ -325,7 +324,7 @@ public class OutputFileRecorderTest implements OptionChecker {
             assertNotNull(output);
         }
         for (SourceFile source : sources) {
-            assertNull(Arrays.stream(source.getOutputFiles())
+            assertNull(source.getOutputFiles().stream()
                     .filter((f) -> f.getFileName().toString().equals("Generated.class"))
                     .findAny()
                     .orElse(null));

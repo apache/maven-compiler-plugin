@@ -24,6 +24,7 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.constant.ClassDesc;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
@@ -60,7 +61,7 @@ public final class IncrementalBuild {
      *
      * @see #writeCache()
      */
-    private static final long MAGIC_NUMBER = -8163803035240576920L;
+    private static final long MAGIC_NUMBER = -8163803035240576919L;
 
     /**
      * Flags in the binary output file telling whether the source and/or target directory changed.
@@ -160,6 +161,13 @@ public final class IncrementalBuild {
     private final boolean rebuildOnAdd;
 
     /**
+     * Whether to recompile all source files if a file removal is detected.
+     *
+     * @see RebuildStrategy#REBUILD_ON_REMOVE
+     */
+    private final boolean rebuildOnRemove;
+
+    /**
      * Whether to recompile all source files if at least one source changed.
      *
      * @see RebuildStrategy#REBUILD_ON_CHANGE
@@ -200,9 +208,10 @@ public final class IncrementalBuild {
         buildTime = System.currentTimeMillis();
         previousBuildTime = buildTime;
         rebuildOnAdd = strategies.contains(RebuildStrategy.REBUILD_ON_ADD);
+        rebuildOnRemove = strategies.contains(RebuildStrategy.REBUILD_ON_REMOVE) || !BytecodeAnalyzer.isSupported();
         rebuildOnChange = strategies.contains(RebuildStrategy.REBUILD_ON_CHANGE);
         optionsHash = configuration.optionsHash();
-        if (cacheFile != null && saveSourceList) {
+        if (cacheFile != null) {
             for (RebuildStrategy strategy : strategies) {
                 if (strategy.useCache) {
                     Files.createDirectories(cacheFile.getParent());
@@ -222,23 +231,42 @@ public final class IncrementalBuild {
     }
 
     /**
+     * Converts the size of the given collection to an unsigned short value for writing in the cache file.
+     * This is putting a restriction on the maximal number of output class files for a given source file.
+     *
+     * @param c the collection for which to get the size
+     * @return collection size as an unsigned short
+     * @throws IOException if the collection size is too large
+     */
+    private static short toShortSize(final Collection<?> c) throws IOException {
+        final int size = c.size();
+        if ((size & 0xFFFF0000) != 0) {
+            throw new IOException("Too many elements for the cache format.");
+        }
+        return (short) size;
+    }
+
+    /**
      * Saves the list of source files in the cache file.
      * This method should be invoked only after the compilation finished successfully.
      * The cache is a binary file and its format may change in any future version.
      * The current format is as below:
      *
      * <ul>
-     *   <li>The magic number (while change when the format changes).</li>
+     *   <li>The magic number (will change when the format changes).</li>
      *   <li>The build time in milliseconds since January 1st, 1970.</li>
      *   <li>Hash code value of the {@link Options#options} list.</li>
      *   <li>Number of source files, or 0 if {@code sources} is {@code false}.</li>
      *   <li>If {@code sources} is {@code true}, then for each source file:<ul>
-     *     <li>A bit mask of {@link #NEW_SOURCE_DIRECTORY}, {@link #NEW_TARGET_DIRECTORY} and {@link #EXPLICIT_OUTPUT_FILE}.</li>
+     *     <li>A bit mask as a combination of the bits enumerated in {@link #ALL_FLAGS}.</li>
      *     <li>If {@link #NEW_SOURCE_DIRECTORY} is set, the new root directory of source files.</li>
      *     <li>If {@link #NEW_TARGET_DIRECTORY} is set, the new root directory of output files.</li>
      *     <li>If {@link #EXPLICIT_OUTPUT_FILE} is set, the number of output files followed by the output files.</li>
+     *     <li>If {@link #OMITTED_OUTPUT_FILE} is unset, descriptors of classes compiled from the source file.</li>
      *     <li>The file path as a sibling of the previous file, unless a new root directory has been specified.</li>
      *     <li>Last modification time of the source file, in milliseconds since January 1st.</li>
+     *     <li>If {@link #OMITTED_OUTPUT_FILE} is unset, dependencies as an array of indexes
+     *         to other {@link SourceFile} entries in the cache file.</li>
      *   </ul></li>
      * </ul>
      *
@@ -266,8 +294,8 @@ public final class IncrementalBuild {
                 Path srcDir = null;
                 Path tgtDir = null;
                 Path previousParent = null;
+                final var graph = new DependencyGraphBuilder(sourceFiles);
                 for (SourceFile source : sourceFiles) {
-                    final Path sourceFile = source.file;
                     boolean sameSrcDir = Objects.equals(srcDir, srcDir = source.directory.getSourceDirectory());
                     boolean sameTgtDir = Objects.equals(tgtDir, tgtDir = source.directory.getOutputDirectory());
                     boolean sameOutput = source.hasSimpleJavaOutputFile();
@@ -280,14 +308,38 @@ public final class IncrementalBuild {
                     if (!sameSrcDir) out.writeUTF((previousParent = srcDir).toString());
                     if (!sameTgtDir) out.writeUTF(tgtDir.toString());
                     if (!sameOutput) {
-                        Path[] outputFiles = source.getOutputFiles();
-                        out.writeInt(outputFiles.length);
+                        Collection<Path> outputFiles = source.getOutputFiles();
+                        out.writeShort(toShortSize(outputFiles));
                         for (Path output : outputFiles) {
                             out.writeUTF(output.toString());
                         }
                     }
+                    if (!outputless) {
+                        Collection<ClassDesc> outputClasses = source.getOutputClasses();
+                        out.writeShort(toShortSize(outputClasses));
+                        for (ClassDesc output : outputClasses) {
+                            out.writeUTF(output.descriptorString());
+                        }
+                    }
+                    final Path sourceFile = source.file;
                     out.writeUTF(previousParent.relativize(sourceFile).toString());
                     out.writeLong(source.lastModified);
+                    /*
+                     * All information saved before this point were only about the current source file.
+                     * Information stored below are about other sources which, if modified, may impact
+                     * the current source. Dependencies are determined by parsing the output files,
+                     * so they are omitted if there is no output file (e.g. for `package-info.java`
+                     * without annotations).
+                     */
+                    if (!outputless) {
+                        final SourceFile[] dependencies = graph.dependencies(source);
+                        out.writeInt(dependencies != null ? dependencies.length : 0);
+                        if (dependencies != null) {
+                            for (SourceFile dependency : dependencies) {
+                                out.writeInt(dependency.indexInCacheFile);
+                            }
+                        }
+                    }
                     previousParent = sourceFile.getParent();
                 }
             }
@@ -303,11 +355,11 @@ public final class IncrementalBuild {
      * @throws IOException if an error occurred while reading the cache file
      */
     @SuppressWarnings("checkstyle:NeedBraces")
-    private Map<Path, SourceInfo> loadCache() throws IOException {
+    private Map<Path, CachedSourceInfo> loadCache() throws IOException {
         if (cacheFile == null) {
             return Collections.emptyMap(); // Not `Map.of()` because we need to allow `Map.remove(…)`.
         }
-        final Map<Path, SourceInfo> previousBuild;
+        final Map<Path, CachedSourceInfo> previousBuild;
         try (DataInputStream in = new DataInputStream(
                 new BufferedInputStream(Files.newInputStream(cacheFile, StandardOpenOption.READ)))) {
             if (in.readLong() != MAGIC_NUMBER) {
@@ -315,33 +367,55 @@ public final class IncrementalBuild {
             }
             previousBuildTime = in.readLong();
             previousOptionsHash = in.readInt();
-            int remaining = in.readInt();
-            previousBuild = new HashMap<>(remaining + remaining / 3);
+            final int count = in.readInt();
+            previousBuild = new HashMap<>(count + count / 3); // TODO: use HashMap.newHashMap with JDK 19.
             Path srcDir = null;
             Path tgtDir = null;
             Path srcFile = null;
-            while (--remaining >= 0) {
+            for (int indexInCacheFile = 0; indexInCacheFile < count; indexInCacheFile++) {
                 final byte flags = in.readByte();
                 if ((flags & ~ALL_FLAGS) != 0) {
                     throw new IOException("Invalid cache file.");
                 }
                 boolean newSrcDir = (flags & NEW_SOURCE_DIRECTORY) != 0;
                 boolean newTgtDir = (flags & NEW_TARGET_DIRECTORY) != 0;
-                boolean newOutput = (flags & EXPLICIT_OUTPUT_FILE) != 0;
-                boolean outputless = (flags & OMITTED_OUTPUT_FILE) != 0;
-                Path[] outputFiles = null;
                 if (newSrcDir) srcDir = Path.of(in.readUTF());
                 if (newTgtDir) tgtDir = Path.of(in.readUTF());
-                if (newOutput) {
-                    outputFiles = new Path[in.readInt()];
+                final var info = new CachedSourceInfo(indexInCacheFile, srcDir, tgtDir);
+                if ((flags & EXPLICIT_OUTPUT_FILE) != 0) {
+                    final var outputFiles = new Path[Short.toUnsignedInt(in.readShort())];
                     for (int i = 0; i < outputFiles.length; i++) {
                         outputFiles[i] = Path.of(in.readUTF());
                     }
+                    info.outputFiles = outputFiles;
+                }
+                info.outputless = (flags & OMITTED_OUTPUT_FILE) != 0;
+                if (!info.outputless) {
+                    final var outputClasses = new ClassDesc[Short.toUnsignedInt(in.readShort())];
+                    for (int i = 0; i < outputClasses.length; i++) {
+                        outputClasses[i] = ClassDesc.ofDescriptor(in.readUTF());
+                    }
+                    info.outputClasses = outputClasses;
                 }
                 String path = in.readUTF();
                 srcFile = newSrcDir ? srcDir.resolve(path) : srcFile.resolveSibling(path);
                 srcFile = srcFile.normalize();
-                var info = new SourceInfo(srcDir, tgtDir, outputFiles, outputless, in.readLong());
+                info.lastModified = in.readLong();
+                /*
+                 * All information read before this point were only about the current source file.
+                 * Information read below are about other sources which, if modified, may impact
+                 * the current source. Omitted if the source file had no output file.
+                 */
+                if (!info.outputless) {
+                    final int n = in.readInt();
+                    if (n != 0) {
+                        final int[] dependencies = new int[n];
+                        for (int i = 0; i < n; i++) {
+                            dependencies[i] = in.readInt();
+                        }
+                        info.dependencies = dependencies;
+                    }
+                }
                 if (previousBuild.put(srcFile, info) != null) {
                     throw new IOException("Duplicated source file declared in the cache: " + srcFile);
                 }
@@ -349,34 +423,6 @@ public final class IncrementalBuild {
         }
         cacheLoaded = true;
         return previousBuild;
-    }
-
-    /**
-     * Information about a source file from a previous build.
-     *
-     * @param sourceDirectory root directory of the source file
-     * @param outputDirectory output directory of the compiled file
-     * @param outputFiles the output files if it was explicitly specified, or {@code null} if it can be inferred
-     * @param outputless whether the output file has not been generated by the compiler (e.g. {@code package-info.class})
-     * @param lastModified last modification time of the source file during the previous build
-     */
-    private record SourceInfo(
-            Path sourceDirectory, Path outputDirectory, Path[] outputFiles, boolean outputless, long lastModified) {
-        /**
-         * Deletes all output files associated to the given source file.
-         *
-         * @param sourceFile the source file for which to delete output files
-         * @throws IOException if an error occurred while scanning the output directory or deleting a file
-         */
-        void deleteClassFiles(final Path sourceFile) throws IOException {
-            if (outputFiles != null) {
-                for (Path output : outputFiles) {
-                    Files.deleteIfExists(output);
-                }
-            } else {
-                Files.deleteIfExists(SourceFile.toJavaOutputFile(sourceDirectory, outputDirectory, sourceFile));
-            }
-        }
     }
 
     /**
@@ -396,24 +442,21 @@ public final class IncrementalBuild {
      * @see RebuildStrategy#SOURCES
      */
     public String inputFileTreeChanges() throws IOException {
-        final Map<Path, SourceInfo> previousBuild;
+        final Map<Path, CachedSourceInfo> previousBuild;
         try {
             previousBuild = loadCache();
-        } catch (NoSuchFileException e) {
-            return "Compiling all files.";
         } catch (IOException e) {
-            return causeOfRebuild("information about the previous build cannot be read", true)
-                    .append(System.lineSeparator())
-                    .append(e)
-                    .toString();
+            return causeOfRebuild(e);
         }
         boolean rebuild = false;
         boolean allChanged = true;
         final var added = new ArrayList<Path>();
-        for (SourceFile source : sourceFiles) {
-            SourceInfo previous = previousBuild.remove(source.file);
+        final var graph = new DependencyGraphResolver(previousBuild);
+        for (final SourceFile source : sourceFiles) {
+            final CachedSourceInfo previous = previousBuild.remove(source.file);
             if (previous != null) {
-                source.setPreviousOutputFiles(previous.outputFiles);
+                graph.associate(previous, source);
+                source.setPreviousOutputFiles(previous.outputClasses, previous.outputFiles);
                 if (source.lastModified - previous.lastModified <= staleMillis) {
                     /*
                      * Source file has not been modified. But we still need to check if the output file exists.
@@ -446,6 +489,7 @@ public final class IncrementalBuild {
             }
             source.isNewOrModified = true;
         }
+        graph.propagateModificationFlags();
         /*
          * The files remaining in `previousBuild` are files that have been removed since the last build.
          * If no file has been removed, then there is no need to rebuild the whole project (added files
@@ -464,8 +508,11 @@ public final class IncrementalBuild {
          * If the output file extension is ".class", then many files may be deleted because
          * the output file may be accompanied by inner classes (e.g. {@code "Foo$0.class"}).
          */
-        for (Map.Entry<Path, SourceInfo> removed : previousBuild.entrySet()) {
+        for (Map.Entry<Path, CachedSourceInfo> removed : previousBuild.entrySet()) {
             removed.getValue().deleteClassFiles(removed.getKey());
+        }
+        if (!rebuildOnRemove) {
+            return null;
         }
         /*
          * At this point, it has been decided that all source files will be recompiled.
@@ -499,7 +546,11 @@ public final class IncrementalBuild {
     public String dependencyChanges(Iterable<Collection<Path>> dependencies, Collection<String> fileExtensions)
             throws IOException {
         if (!cacheLoaded) {
-            loadCache();
+            try {
+                loadCache();
+            } catch (IOException e) {
+                return causeOfRebuild(e);
+            }
         }
         final FileTime changeTime = FileTime.fromMillis(previousBuildTime);
         final var updated = new ArrayList<Path>();
@@ -548,7 +599,11 @@ public final class IncrementalBuild {
      */
     public String optionChanges() throws IOException {
         if (!cacheLoaded) {
-            loadCache();
+            try {
+                loadCache();
+            } catch (IOException e) {
+                return causeOfRebuild(e);
+            }
         }
         if (optionsHash == previousOptionsHash) {
             return null;
@@ -569,6 +624,22 @@ public final class IncrementalBuild {
                 .append("Recompiling all files because ")
                 .append(cause)
                 .append(colon ? ':' : '.');
+    }
+
+    /**
+     * Prepares a message saying because of which exception a full rebuild is done.
+     *
+     * @param cause the cause of the rebuild
+     * @return a message giving the rebuild cause
+     */
+    private static String causeOfRebuild(IOException cause) {
+        if (cause instanceof NoSuchFileException) {
+            return "Compiling all files.";
+        }
+        return causeOfRebuild("information about the previous build cannot be read", true)
+                .append(System.lineSeparator())
+                .append(cause)
+                .toString();
     }
 
     /**

@@ -460,6 +460,14 @@ public class ToolExecutor {
      */
     private void setDependencyPaths(final StandardJavaFileManager fileManager) throws IOException {
         final var unresolvedPaths = new ArrayList<Path>();
+        if (isPartialBuild && !hasModuleDeclaration) {
+            /*
+             * For partial rebuild of non-modular project with no dependency, ensure that the class-path entry
+             * exists even if empty in order to enter in the loop below. Otherwise `javac` would recompile all
+             * files referenced by modified files. See the comment inside the loop for an explanation.
+             */
+            dependencies.putIfAbsent(JavaPathType.CLASSES, Set.of());
+        }
         for (Map.Entry<PathType, Collection<Path>> entry : dependencies.entrySet()) {
             Collection<Path> paths = entry.getValue();
             PathType key = entry.getKey();
@@ -950,7 +958,11 @@ public class ToolExecutor {
                     };
 
             final JavaFileManager recorder;
-            if (IncrementalBuild.needOutputFileRecorder(incrementalBuild) && !(compiler instanceof ForkedTool)) {
+            if (IncrementalBuild.needOutputFileRecorder(incrementalBuild)) {
+                if (compiler instanceof ForkedTool) {
+                    throw new IncrementalBuildException(
+                            "The \"sources\" " + "incremental build strategy is not supported with forked compiler.");
+                }
                 recorder = new OutputFileRecorder(fileManager, sourceFiles);
             } else {
                 recorder = fileManager;
