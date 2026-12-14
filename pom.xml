@@ -67,7 +67,7 @@ under the License.
   </distributionManagement>
 
   <properties>
-    <groovy5Version>5.1.4</groovy5Version>
+    <groovy5Version>6.0.1</groovy5Version>
     <mavenVersion>3.9.16</mavenVersion>
     <resolverVersion>1.9.27</resolverVersion>
     <plexusCompilerVersion>2.18.1</plexusCompilerVersion>
