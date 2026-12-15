@@ -231,12 +231,23 @@ class ForkedTool implements Tool, OptionChecker {
                     if (more) {
                         debugFile.append(' ');
                     }
-                    debugFile.append(cmd);
+                    debugFile.append(quote(cmd));
                     more = true;
                 }
                 debugFile.newLine();
             }
         }
         return status;
+    }
+
+    /**
+     * Quotes a command-line element for the debug script if it contains a space,
+     * as the default executable does on Windows ({@code C:\Program Files\...}).
+     *
+     * @param arg the command-line element
+     * @return the element, in double quotes if it contains a space
+     */
+    static String quote(String arg) {
+        return arg.indexOf(' ') >= 0 ? '"' + arg + '"' : arg;
     }
 }
