@@ -67,7 +67,7 @@ under the License.
   </distributionManagement>
 
   <properties>
-    <groovy5Version>5.1.4</groovy5Version>
+    <invokerGroovyVersion>6.0.1</invokerGroovyVersion>
     <mavenVersion>3.9.16</mavenVersion>
     <resolverVersion>1.9.27</resolverVersion>
     <plexusCompilerVersion>2.18.1</plexusCompilerVersion>
@@ -263,11 +263,11 @@ under the License.
         </pluginManagement>
       </build>
     </profile>
-    <!-- Groovy 4.0.x cannot read JDK 28 class files (GROOVY-12438); Groovy 5 needs Java 11 -->
+    <!-- Groovy 4.0.x cannot read JDK 28 class files (GROOVY-12438); Groovy 6 needs Java 17; drop with maven-parent 51 -->
     <profile>
-      <id>groovy5</id>
+      <id>invoker-groovy</id>
       <activation>
-        <jdk>[11,)</jdk>
+        <jdk>[17,)</jdk>
       </activation>
       <build>
         <pluginManagement>
@@ -279,17 +279,17 @@ under the License.
                 <dependency>
                   <groupId>org.apache.groovy</groupId>
                   <artifactId>groovy</artifactId>
-                  <version>${groovy5Version}</version>
+                  <version>${invokerGroovyVersion}</version>
                 </dependency>
                 <dependency>
                   <groupId>org.apache.groovy</groupId>
                   <artifactId>groovy-json</artifactId>
-                  <version>${groovy5Version}</version>
+                  <version>${invokerGroovyVersion}</version>
                 </dependency>
                 <dependency>
                   <groupId>org.apache.groovy</groupId>
                   <artifactId>groovy-xml</artifactId>
-                  <version>${groovy5Version}</version>
+                  <version>${invokerGroovyVersion}</version>
                 </dependency>
               </dependencies>
             </plugin>
