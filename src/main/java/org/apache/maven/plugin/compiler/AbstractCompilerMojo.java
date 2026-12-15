@@ -1334,7 +1334,7 @@ public abstract class AbstractCompilerMojo implements Mojo {
                     compilerId = DEFAULT_EXECUTABLE;
                 }
                 // TODO somehow shaky dependency between compilerId and tool executable.
-                executable = tc.findTool(compilerId);
+                executable = ToolchainExecutable.find(tc, compilerId, logger);
             }
         });
         if (fork) {
