@@ -46,6 +46,7 @@ For example, the test sources can require Java 8 while compilation requires Java
 Outside of a toolchain, it is still possible to tell the Compiler Plugin the specific JDK to use during compilation.
 Such configuration is specific to the compiler plugin. It does not affect other plugins.
 If the `fork` parameter is set to `true`, the compiler uses the executable at the specified path.
+Without an `executable` or a toolchain, a forked compilation uses the `javac` of the JDK that runs Maven.
 The following example uses a `JAVA_11_HOME` property which each developer must set.
 The next paragraph discusses this property.
 

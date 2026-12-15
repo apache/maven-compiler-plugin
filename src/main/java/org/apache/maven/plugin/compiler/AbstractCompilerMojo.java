@@ -890,6 +890,8 @@ public abstract class AbstractCompilerMojo implements Mojo {
     /**
      * Executable of the compiler to use when {@link #fork} is {@code true}.
      * If this parameter is specified, then the {@link #jdkToolchain} is ignored.
+     * If neither this parameter nor a toolchain provides an executable,
+     * the {@code javac} of the JDK that runs Maven is used.
      *
      * @see #jdkToolchain
      * @see #fork
@@ -1290,6 +1292,25 @@ public abstract class AbstractCompilerMojo implements Mojo {
     }
 
     /**
+     * Returns the compiler executable to fork when neither {@link #executable} nor a toolchain gives one.
+     * This is the {@code javac} of the JDK that runs Maven, so that a forked compilation uses the same JDK
+     * as an in-process one, whatever {@code javac} comes first on the {@code PATH}.
+     * If that JDK has no {@code javac}, the {@code javac} found on the {@code PATH} is used.
+     *
+     * @return path to the {@code javac} of the running JDK, or {@code "javac"}
+     */
+    static String defaultExecutable() {
+        Path bin = Path.of(System.getProperty("java.home"), "bin");
+        for (String name : new String[] {DEFAULT_EXECUTABLE, DEFAULT_EXECUTABLE + ".exe"}) {
+            Path javac = bin.resolve(name);
+            if (Files.isRegularFile(javac)) {
+                return javac.toString();
+            }
+        }
+        return DEFAULT_EXECUTABLE;
+    }
+
+    /**
      * {@return the compiler to use for compiling the code}
      * If {@link #fork} is {@code true}, the returned compiler will be a wrapper for a command line.
      * Otherwise, it will be the compiler identified by {@link #compilerId} if a value was supplied,
@@ -1318,7 +1339,10 @@ public abstract class AbstractCompilerMojo implements Mojo {
         });
         if (fork) {
             if (executable == null) {
-                executable = DEFAULT_EXECUTABLE;
+                executable = defaultExecutable();
+            }
+            if (logger.isDebugEnabled()) {
+                logger.debug("Forking the compiler executable " + executable + '.');
             }
             return new ForkedCompiler(this);
         }
@@ -1843,7 +1867,10 @@ public abstract class AbstractCompilerMojo implements Mojo {
                         .append(chdir);
             }
         }
-        commandLine.append(System.lineSeparator()).append("    ").append(executable != null ? executable : compilerId);
+        commandLine
+                .append(System.lineSeparator())
+                .append("    ")
+                .append(ForkedTool.quote(executable != null ? executable : compilerId));
         Path pathForRelease = debugFilePath;
         /*
          * The following loop will iterate over all groups of source files compiled for the same Java release,
