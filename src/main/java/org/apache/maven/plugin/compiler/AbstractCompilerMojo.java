@@ -1294,7 +1294,7 @@ public abstract class AbstractCompilerMojo implements Mojo {
     /**
      * Returns the compiler executable to fork when neither {@link #executable} nor a toolchain gives one.
      * This is the {@code javac} of the JDK that runs Maven, so that a forked compilation uses the same JDK
-     * as an in-process one, whatever {@code javac} comes first on the {@code PATH}.
+     * as an in-process one, regardless of which {@code javac} comes first on the {@code PATH}.
      * If that JDK has no {@code javac}, the {@code javac} found on the {@code PATH} is used.
      *
      * @return path to the {@code javac} of the running JDK, or {@code "javac"}
@@ -1334,7 +1334,12 @@ public abstract class AbstractCompilerMojo implements Mojo {
                     compilerId = DEFAULT_EXECUTABLE;
                 }
                 // TODO somehow shaky dependency between compilerId and tool executable.
-                executable = ToolchainExecutable.find(tc, compilerId, logger);
+                executable = tc.findTool(compilerId);
+                if (executable == null && DEFAULT_EXECUTABLE.equals(compilerId)) {
+                    logger.warn("Toolchain " + tc + " has no 'javac' executable, "
+                            + "so the compiler does not come from the toolchain. "
+                            + "Check that the toolchain points at a JDK, not a JRE.");
+                }
             }
         });
         if (fork) {
