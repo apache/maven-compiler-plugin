@@ -47,12 +47,12 @@ if (javaVersion != javaSpecVersion) { // handle the case when is the first relea
 }
 assert out.contains('// ' + javaSpecVersion) : "java specification version not found in module descriptor"
 
-// Additional validation that the checksum is always the same: useful because constant pool reordering happens when
-// transforming bytecode, then we need to check results precisely
+// Additional validation that the checksum is always the same: useful because the constant pool is rewritten
+// when patching the class file, then we need to check results precisely
 def checksumMap = [
-    '21': 'SHA-256 checksum ccc6515c8fc1bf4e675e205b2a5200d02545b06014b304c292eeddc68cffee8d',
-    '17': 'SHA-256 checksum 102f24c71aff97210d66ef791b7d56f8a25ff8692d2c97b21682bc7170aaca9c',
-    '11': 'MD5 checksum 5779cc6044dcba6ae4060e5a2f8a32c8'
+    '21': 'SHA-256 checksum 95704ad47971094dd65dc092979d2036773c1c08a58ecaa8c55410ab3c53d6d5',
+    '17': 'SHA-256 checksum 89c094141b38329afc50dd03284e5d834087c680d364c51f2c95a79fdaca3dd4',
+    '11': 'MD5 checksum b43be552f4d61f9cf4dd7adcac2b0437'
 ]
 
 def expectedChecksum = checksumMap[javaSpecVersion]
