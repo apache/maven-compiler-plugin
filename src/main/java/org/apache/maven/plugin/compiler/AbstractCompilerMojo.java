@@ -953,6 +953,9 @@ public abstract class AbstractCompilerMojo extends AbstractMojo {
         String compilerExecution = mojoExecution.getGoal() + '@' + mojoExecution.getExecutionId();
 
         IncrementalBuildHelperRequest incrementalBuildHelperRequest = null;
+        CompilationTargetState compilationTargetState = useIncrementalCompilation
+                ? new CompilationTargetState(incrementalBuildHelper, compilerConfiguration, getLog())
+                : null;
 
         if (useIncrementalCompilation) {
             getLog().debug("useIncrementalCompilation enabled");
@@ -1003,7 +1006,8 @@ public abstract class AbstractCompilerMojo extends AbstractMojo {
                                 dependencyChanged,
                                 sourceChanged,
                                 inputFileTreeChanged,
-                                outputChanged)
+                                outputChanged,
+                                compilationTargetState.changeCause())
                         .filter(Objects::nonNull)
                         .findFirst()
                         .orElse(null);
@@ -1316,6 +1320,7 @@ public abstract class AbstractCompilerMojo extends AbstractMojo {
             }
             // Make these outputs visible to later compiler executions in this Maven session.
             recordCompiledOutputs(compilerExecution, outputs);
+            compilationTargetState.record(compilerResult.isSuccess());
         }
 
         List<CompilerMessage> warnings = new ArrayList<>();
