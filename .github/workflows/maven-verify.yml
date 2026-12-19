@@ -28,6 +28,8 @@ jobs:
     with:
       jdk-ea: '28-ea'
       jdk-ea-preview: true
+      # a second early-access cell; SapMachine publishes JDK 29 builds before Temurin does
+      matrix-include: '[{"os": "ubuntu-latest", "jdk": "29-ea", "distribution": "sapmachine", "toolchain-distribution": "temurin", "experimental": true}]'
       # maven-args: "-Dinvoker.parallelThreads=2" cannot do this as this generate some concurrent download issues
       jdk-matrix: '[ "8", "21", "25" ]'
       maven4-enabled: true
