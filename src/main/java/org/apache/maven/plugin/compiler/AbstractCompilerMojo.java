@@ -784,7 +784,7 @@ public abstract class AbstractCompilerMojo extends AbstractMojo {
             } else {
                 fork = true;
                 // TODO somehow shaky dependency between compilerId and tool executable.
-                executable = tc.findTool(compilerId);
+                executable = ToolchainExecutable.find(tc, compilerId, getLog());
             }
         }
         // ----------------------------------------------------------------------
