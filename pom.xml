@@ -70,7 +70,7 @@ under the License.
     <invokerGroovyVersion>6.0.1</invokerGroovyVersion>
     <mavenVersion>3.9.16</mavenVersion>
     <resolverVersion>1.9.27</resolverVersion>
-    <plexusCompilerVersion>2.19.0</plexusCompilerVersion>
+    <plexusCompilerVersion>2.20.0</plexusCompilerVersion>
 
     <groovyVersion>2.4.21</groovyVersion>
     <groovyEclipseCompilerVersion>3.7.0</groovyEclipseCompilerVersion>
