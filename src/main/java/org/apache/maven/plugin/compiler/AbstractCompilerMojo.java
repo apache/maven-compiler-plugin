@@ -1298,11 +1298,16 @@ public abstract class AbstractCompilerMojo extends AbstractMojo {
             }
         }
 
-        if (outputTimestamp != null
+        if (release != null // For reproducing Java 22 behavior, which uses simple number only when --release is used.
+                && !release.isEmpty()
+                && outputTimestamp != null // Sentinel value for reproducible build.
                 && !outputTimestamp.isEmpty()
                 && (outputTimestamp.length() > 1 || Character.isDigit(outputTimestamp.charAt(0)))) {
-            // if Reproducible Builds mode, apply workaround
-            patchJdkModuleVersion(compilerResult, sources);
+            // Reproducible Builds: workaround for JDK-8318913, fixed in javac 22. The javac version is
+            // known only if not forked (e.g. no toolchain). Otherwise, the workaround is always applied.
+            if (fork || !"javac".equals(compilerId) || !JavaVersion.JAVA_VERSION.isAtLeast("22")) {
+                patchJdkModuleVersion(compilerResult, sources);
+            }
         }
 
         if (useIncrementalCompilation) {
