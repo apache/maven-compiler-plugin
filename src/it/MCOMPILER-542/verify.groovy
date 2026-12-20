@@ -17,6 +17,13 @@
  * under the License.
  */
 
+// Skip on early-access builds (e.g. "28-beta"): when `--release` is the version of the running JDK,
+// javac records the full `java.version` of the JDK modules, which differs from the specification version.
+if (System.getProperty('java.version').contains('beta')) {
+    println "Skipping verification on early-access Java version ${System.getProperty('java.version')}"
+    return true
+}
+
 // Check if the javap tool is available
 def javapTool = java.util.spi.ToolProvider.findFirst("javap")
 assert javapTool.isPresent() : "javap tool not found. Make sure you have the JDK installed."
