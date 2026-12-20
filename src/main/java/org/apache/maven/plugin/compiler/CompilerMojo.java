@@ -52,6 +52,7 @@ import org.codehaus.plexus.languages.java.jpms.LocationManager;
 import org.codehaus.plexus.languages.java.jpms.ModuleNameSource;
 import org.codehaus.plexus.languages.java.jpms.ResolvePathsRequest;
 import org.codehaus.plexus.languages.java.jpms.ResolvePathsResult;
+import org.codehaus.plexus.languages.java.version.JavaVersion;
 import org.codehaus.plexus.util.StringUtils;
 
 /**
@@ -282,6 +283,11 @@ public class CompilerMojo extends AbstractCompilerMojo {
                 ResolvePathsRequest<File> request = ResolvePathsRequest.ofFiles(dependencyArtifacts)
                         .setIncludeStatic(true)
                         .setMainModuleDescriptor(moduleDeclaration.get().toFile());
+                // Read multi-release dependencies for the version being compiled, not for the JDK running Maven
+                String targetRelease = StringUtils.isNotEmpty(getRelease()) ? getRelease() : getTarget();
+                if (StringUtils.isNotEmpty(targetRelease)) {
+                    request.setTargetRelease(JavaVersion.parse(targetRelease));
+                }
 
                 Toolchain toolchain = getToolchain();
                 if (toolchain instanceof JavaToolchainImpl) {

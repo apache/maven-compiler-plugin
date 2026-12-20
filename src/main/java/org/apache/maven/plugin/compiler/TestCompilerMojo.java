@@ -48,6 +48,7 @@ import org.codehaus.plexus.languages.java.jpms.JavaModuleDescriptor;
 import org.codehaus.plexus.languages.java.jpms.LocationManager;
 import org.codehaus.plexus.languages.java.jpms.ResolvePathsRequest;
 import org.codehaus.plexus.languages.java.jpms.ResolvePathsResult;
+import org.codehaus.plexus.languages.java.version.JavaVersion;
 import org.codehaus.plexus.util.StringUtils;
 
 /**
@@ -275,6 +276,8 @@ public class TestCompilerMojo extends AbstractCompilerMojo {
                 ResolvePathsRequest<String> request = ResolvePathsRequest.ofStrings(effectiveTestPath)
                         .setIncludeStatic(true)
                         .setMainModuleDescriptor(mainModuleDescriptorClassFile.getAbsolutePath());
+                // Read multi-release dependencies for the version that also chose the main module descriptor
+                request.setTargetRelease(JavaVersion.parse(String.valueOf(getEffectiveTestJavaVersion())));
 
                 Toolchain toolchain = getToolchain();
                 if (toolchain instanceof JavaToolchainImpl) {
