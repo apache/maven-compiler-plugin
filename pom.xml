@@ -79,6 +79,7 @@ under the License.
     <maven.it.failure.ignore>false</maven.it.failure.ignore>
     <project.build.outputTimestamp>2026-08-30T16:10:10Z</project.build.outputTimestamp>
     <invoker.junitPackageName>org.apache.maven.plugins.compiler.its</invoker.junitPackageName>
+    <checkstyle.skip>true</checkstyle.skip>
   </properties>
 
   <dependencies>

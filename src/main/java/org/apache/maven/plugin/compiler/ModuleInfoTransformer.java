@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Set;
 
 import org.apache.maven.plugin.logging.Log;
+import org.codehaus.plexus.compiler.CompilerResult;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
@@ -32,8 +33,9 @@ import org.objectweb.asm.Opcodes;
 
 /**
  * {@code module-info.class} bytecode transformer for
- * <a href="https://issues.apache.org/jira/browse/MCOMPILER-542">MCOMPILER-542</a>:
- * drops detailed JDK version.
+ * <a href="https://issues.apache.org/jira/browse/MCOMPILER-542">MCOMPILER-542</a> workaround to
+ * <a href="https://bugs.openjdk.org/browse/JDK-8318913">JDK-8318913</a>
+ * implemented in {@link }{@link AbstractCompilerMojo#patchPreJdk22ModuleVersion(CompilerResult, Set)}.
  */
 final class ModuleInfoTransformer {
 
@@ -75,7 +77,7 @@ final class ModuleInfoTransformer {
         }
 
         log.info(String.format(
-                "JDK-8318913 workaround: patched module-info.class requires version from %s to [%s] on %d JDK modules %s",
+                "JDK < 22 JDK-8318913 workaround: patched module-info.class 'requires' version from %s to [%s] on %d JDK modules %s",
                 foundVersions, javaVersion, modulesModified.size(), modulesModified));
 
         return writer.toByteArray();
