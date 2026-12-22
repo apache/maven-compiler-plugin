@@ -131,7 +131,6 @@ under the License.
       <version>1</version>
       <scope>provided</scope>
     </dependency>
-    <!-- not used directly but really needed at runtime and we cannot depend on transitive dependency -->
     <dependency>
       <groupId>org.ow2.asm</groupId>
       <artifactId>asm</artifactId>
