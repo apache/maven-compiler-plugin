@@ -67,7 +67,7 @@ under the License.
   </distributionManagement>
 
   <properties>
-    <invokerGroovyVersion>6.0.1</invokerGroovyVersion>
+    <invokerGroovyVersion>6.0.2</invokerGroovyVersion>
     <mavenVersion>3.9.16</mavenVersion>
     <resolverVersion>1.9.27</resolverVersion>
     <plexusCompilerVersion>2.20.0</plexusCompilerVersion>
