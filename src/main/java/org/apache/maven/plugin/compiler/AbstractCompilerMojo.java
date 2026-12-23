@@ -1298,16 +1298,10 @@ public abstract class AbstractCompilerMojo extends AbstractMojo {
             }
         }
 
-        if (release != null // For reproducing Java 22 behavior, which uses simple number only when --release is used.
-                && !release.isEmpty()
-                && outputTimestamp != null // Sentinel value for reproducible build.
-                && !outputTimestamp.isEmpty()
-                && (outputTimestamp.length() > 1 || Character.isDigit(outputTimestamp.charAt(0)))) {
-            // Reproducible Builds: workaround for JDK-8318913, fixed in javac 22. The javac version is
-            // known only if not forked (e.g. no toolchain). Otherwise, the workaround is always applied.
-            if (fork || !"javac".equals(compilerId) || !JavaVersion.JAVA_VERSION.isAtLeast("22")) {
-                patchJdkModuleVersion(compilerResult, sources);
-            }
+        if (ModuleInfoTransformer.requireModuleInfoPatch(getRelease(), fork, compilerId, outputTimestamp)
+                && compilerResult.isSuccess()
+                && getModuleDeclaration(sources).isPresent()) {
+            ModuleInfoTransformer.patchModuleInfoRequires(getOutputDirectory(), getRelease(), getLog());
         }
 
         if (useIncrementalCompilation) {
@@ -1968,32 +1962,5 @@ public abstract class AbstractCompilerMojo extends AbstractMojo {
 
     final String getImplicit() {
         return implicit;
-    }
-
-    /**
-     * JDK-8318913 workaround: Patch module-info.class to set the java release version for java/jdk modules.
-     *
-     * @param compilerResult should succeed.
-     * @param sources the list of the source files to check for the "module-info.java"
-     *
-     * @see <a href="https://issues.apache.org/jira/browse/MCOMPILER-542">MCOMPILER-542</a>
-     * @see <a href="https://bugs.openjdk.org/browse/JDK-8318913">JDK-8318913</a>
-     */
-    private void patchJdkModuleVersion(CompilerResult compilerResult, Set<File> sources) throws MojoExecutionException {
-        if (compilerResult.isSuccess() && getModuleDeclaration(sources).isPresent()) {
-            Path moduleDescriptor = getOutputDirectory().toPath().resolve("module-info.class");
-            if (Files.isRegularFile(moduleDescriptor)) {
-                try {
-                    final byte[] descriptorOriginal = Files.readAllBytes(moduleDescriptor);
-                    final byte[] descriptorMod =
-                            ModuleInfoTransformer.transform(descriptorOriginal, getRelease(), getLog());
-                    if (descriptorMod != null) {
-                        Files.write(moduleDescriptor, descriptorMod);
-                    }
-                } catch (IOException ex) {
-                    throw new MojoExecutionException("Error reading or writing module-info.class", ex);
-                }
-            }
-        }
     }
 }
