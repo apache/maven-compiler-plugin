@@ -1298,7 +1298,11 @@ public abstract class AbstractCompilerMojo extends AbstractMojo {
             }
         }
 
-        patchPreJdk22ModuleVersion(compilerResult, sources);
+        if (ModuleInfoTransformer.requireModuleInfoPatch(getRelease(), fork, compilerId, outputTimestamp)
+                && compilerResult.isSuccess()
+                && getModuleDeclaration(sources).isPresent()) {
+            ModuleInfoTransformer.patchModuleInfoRequires(getOutputDirectory(), getRelease(), getLog());
+        }
 
         if (useIncrementalCompilation) {
             if (incrementalBuildHelperRequest.getOutputDirectory().exists()) {
@@ -1958,60 +1962,5 @@ public abstract class AbstractCompilerMojo extends AbstractMojo {
 
     final String getImplicit() {
         return implicit;
-    }
-
-    /**
-     * JDK before 22 b26 JDK-8318913 workaround: Patch module-info.class to set the java release version for java/jdk
-     * modules to avoid previous JDK inconsistencies.
-     *
-     * @param compilerResult should succeed.
-     * @param sources the list of the source files to check for the "module-info.java"
-     *
-     * @see <a href="https://issues.apache.org/jira/browse/MCOMPILER-542">MCOMPILER-542</a>
-     * @see <a href="https://bugs.openjdk.org/browse/JDK-8318913">JDK-8318913</a>
-     * @see <a href="https://github.com/jvm-repo-rebuild/module-info">module-info reproducer</a>
-     */
-    protected void patchPreJdk22ModuleVersion(CompilerResult compilerResult, Set<File> sources)
-            throws MojoExecutionException {
-        if (release == null || release.isEmpty()) {
-            // nothing to do: JDK behaviour did not change in JDK-8318913
-            return;
-        }
-        if (fork) {
-            // using toolchain
-            if (JavaVersion.parse(getRelease()).isAtLeast("22")) {
-                // no need to patch: targetting JDK 22+
-                return;
-            }
-            // perhaps targetting an old release from a JDK 22+, then we could skip patch,
-            // but we cannot easily know from toolchain
-        } else {
-            if ("javac".equals(compilerId) && JavaVersion.JAVA_VERSION.isAtLeast("22")) {
-                // no need to patch: JDK 22+ used, consistent release already set
-                return;
-            }
-        }
-        if (outputTimestamp == null // Sentinel value for reproducible build.
-                || outputTimestamp.isEmpty()
-                || (outputTimestamp.length() == 1 && !Character.isDigit(outputTimestamp.charAt(0)))) {
-            // Reproducible Builds mode disabled: we can avoid the consistency patch, nobody cares about details
-            return;
-        }
-
-        if (compilerResult.isSuccess() && getModuleDeclaration(sources).isPresent()) {
-            Path moduleDescriptor = getOutputDirectory().toPath().resolve("module-info.class");
-            if (Files.isRegularFile(moduleDescriptor)) {
-                try {
-                    final byte[] descriptorOriginal = Files.readAllBytes(moduleDescriptor);
-                    final byte[] descriptorMod =
-                            ModuleInfoTransformer.transform(descriptorOriginal, getRelease(), getLog());
-                    if (descriptorMod != null) {
-                        Files.write(moduleDescriptor, descriptorMod);
-                    }
-                } catch (IOException ex) {
-                    throw new MojoExecutionException("Error reading or writing module-info.class", ex);
-                }
-            }
-        }
     }
 }
