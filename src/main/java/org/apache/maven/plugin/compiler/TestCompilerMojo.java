@@ -37,9 +37,9 @@ import org.apache.maven.api.plugin.annotations.Mojo;
 import org.apache.maven.api.plugin.annotations.Parameter;
 import org.apache.maven.api.services.MessageBuilder;
 
-import static org.apache.maven.plugin.compiler.SourceDirectory.CLASS_FILE_SUFFIX;
-import static org.apache.maven.plugin.compiler.SourceDirectory.JAVA_FILE_SUFFIX;
 import static org.apache.maven.plugin.compiler.SourceDirectory.MODULE_INFO;
+import static org.apache.maven.plugin.compiler.SourceFile.CLASS_FILE_SUFFIX;
+import static org.apache.maven.plugin.compiler.SourceFile.JAVA_FILE_SUFFIX;
 
 /**
  * Compiles application test sources.

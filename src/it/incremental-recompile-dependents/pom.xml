@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements.  See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership.  The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License.  You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied.  See the License for the
+specific language governing permissions and limitations
+under the License.
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>org.apache.maven.plugins.compiler.it</groupId>
+  <artifactId>incremental-recompile-dependents</artifactId>
+  <version>1.0-SNAPSHOT</version>
+  <description>Tests that the incremental build recompiles the classes that depend on a modified class.
+    The project has three classes: Utils, Service and Client. Service and Client use Utils,
+    and Client uses Service. This IT modifies Service between two `compile` invocations
+    and asserts that Service and Client are recompiled, but not Utils.</description>
+  <build>
+    <pluginManagement>
+      <plugins>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-compiler-plugin</artifactId>
+          <version>@project.version@</version>
+          <configuration>
+            <!-- Disable annotation processing for avoiding the conservative "rebuild all" default. -->
+            <proc>none</proc>
+          </configuration>
+        </plugin>
+      </plugins>
+    </pluginManagement>
+    <plugins>
+      <plugin>
+        <!-- Called as second invoker goal. Records the modification times of the class files
+             produced by the first build, then modifies Service.java in place. -->
+        <groupId>org.codehaus.gmaven</groupId>
+        <artifactId>groovy-maven-plugin</artifactId>
+        <version>2.1.1</version>
+        <configuration>
+          <source>def classes = new File( project.build.outputDirectory, 'it' )
+            def times = new Properties()
+            [ 'Utils', 'Service', 'Client' ].each { name -&gt;
+              times.setProperty( name, String.valueOf( new File( classes, name + '.class' ).lastModified() ) )
+            }
+            new File( project.build.directory, 'class-times.properties' ).withOutputStream { times.store( it, null ) }
+            // Ensure that the modification times differ even on file systems with coarse granularity.
+            Thread.sleep( 2000 )
+            def f = new File( project.basedir, 'src/main/java/it/Service.java' )
+            f.write( f.text.replaceAll( /"original"/, '"modified"' ) )</source>
+        </configuration>
+        <dependencies>
+          <dependency>
+            <groupId>org.codehaus.groovy</groupId>
+            <artifactId>groovy-all</artifactId>
+            <version>2.4.21</version>
+          </dependency>
+        </dependencies>
+      </plugin>
+    </plugins>
+  </build>
+</project>
