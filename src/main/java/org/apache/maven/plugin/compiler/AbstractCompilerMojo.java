@@ -1304,7 +1304,7 @@ public abstract class AbstractCompilerMojo extends AbstractMojo {
             ModuleInfoTransformer.patchModuleInfoRequires(getOutputDirectory(), getRelease(), getLog());
         }
 
-        if (useIncrementalCompilation) {
+        if (useIncrementalCompilation && compilerResult.isSuccess()) {
             if (incrementalBuildHelperRequest.getOutputDirectory().exists()) {
                 getLog().debug("incrementalBuildHelper#afterRebuildExecution");
                 // now scan the same directory again and create a diff
