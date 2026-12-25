@@ -107,18 +107,16 @@ public abstract class AbstractCompilerMojo implements Mojo {
     static final boolean SUPPORT_LEGACY = true;
 
     /**
-     * Name of a {@link SourceVersion} enumeration value for a version above 17 (the current Maven target).
-     * The {@code SourceVersion} value cannot be referenced directly because it does not exist in Java 17.
+     * Feature version of the Java compiler (not necessarily the JDK running Maven).
      * Used for detecting if {@code module-info.class} needs to be patched for reproducible builds.
      */
-    private static final String RELEASE_22 = "RELEASE_22";
+    private static final int RELEASE_22 = 22;
 
     /**
-     * Name of a {@link SourceVersion} enumeration value for a version above 17 (the current Maven target).
-     * The {@code SourceVersion} value cannot be referenced directly because it does not exist in Java 17.
+     * Feature version of the Java compiler (not necessarily the JDK running Maven).
      * Used for determining the default value of the {@code -proc} compiler option.
      */
-    private static final String RELEASE_23 = "RELEASE_23";
+    private static final int RELEASE_23 = 23;
 
     /**
      * The executable to use by default if nine is specified.
@@ -234,11 +232,11 @@ public abstract class AbstractCompilerMojo implements Mojo {
     private boolean targetOrReleaseSet;
 
     /**
-     * The highest version supported by the compiler, or {@code null} if not yet determined.
+     * The highest source feature version supported by the compiler, or {@code null} if not yet determined.
      *
-     * @see #isVersionEqualOrNewer(String)
+     * @see #isVersionEqualOrNewer(int)
      */
-    private SourceVersion supportedVersion;
+    private Integer supportedVersion;
 
     /**
      * Whether to enable preview language features of the java compiler.
@@ -1223,9 +1221,19 @@ public abstract class AbstractCompilerMojo implements Mojo {
     @Override
     public void execute() throws MojoException {
         JavaCompiler compiler = compiler();
-        for (SourceVersion version : compiler.getSourceVersions()) {
-            if (supportedVersion == null || version.compareTo(supportedVersion) >= 0) {
-                supportedVersion = version;
+        supportedVersion = null;
+        if (compiler instanceof ForkedTool forked) {
+            int feature = forked.getFeatureVersion();
+            if (feature > 0) {
+                supportedVersion = feature;
+            } else {
+                logger.debug("Could not determine the forked compiler version; using the running JDK version.");
+            }
+        } else {
+            for (SourceVersion version : compiler.getSourceVersions()) {
+                if (supportedVersion == null || version.ordinal() > supportedVersion) {
+                    supportedVersion = version.ordinal();
+                }
             }
         }
         Options configuration = parseParameters(compiler);
@@ -1532,23 +1540,15 @@ public abstract class AbstractCompilerMojo implements Mojo {
     }
 
     /**
-     * Returns whether the compiler supports the given source version or newer versions.
-     * The specified source version shall be the name of one of the {@link SourceVersion} enumeration values.
-     * Note that a return value of {@code true} does not mean that the compiler supports that exact version,
-     * as it may supports only newer versions.
+     * Returns whether the compiler supports the given feature version or newer versions.
+     * Compare integers because the forked compiler may support versions unknown to the running JVM.
+     * If the compiler version could not be determined, retain the previous fallback to the running JDK.
      */
-    private boolean isVersionEqualOrNewer(String sourceVersion) {
-        final SourceVersion requested;
-        try {
-            requested = SourceVersion.valueOf(sourceVersion);
-        } catch (IllegalArgumentException e) {
-            // The current tool is from a JDK older than the one for the requested source release.
-            return false;
-        }
+    private boolean isVersionEqualOrNewer(int sourceVersion) {
         if (supportedVersion == null) {
-            supportedVersion = SourceVersion.latestSupported();
+            supportedVersion = SourceVersion.latestSupported().ordinal();
         }
-        return supportedVersion.compareTo(requested) >= 0;
+        return supportedVersion >= sourceVersion;
     }
 
     /**

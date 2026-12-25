@@ -88,6 +88,35 @@ class AbstractCompilerMojoTest {
     }
 
     /**
+     * The executable can report a newer version than the enumeration in the running JVM.
+     * Older javac releases and launcher messages on stderr are also supported.
+     */
+    @Test
+    void parsesForkedCompilerVersions() {
+        assertEquals(8, ForkedTool.parseFeatureVersion("javac 1.8.0_472"));
+        assertEquals(17, ForkedTool.parseFeatureVersion("javac 17.0.21.1"));
+        assertEquals(29, ForkedTool.parseFeatureVersion("Picked up JAVA_TOOL_OPTIONS: -Xmx128m\njavac 29-ea\r\n"));
+        assertEquals(0, ForkedTool.parseFeatureVersion("Eclipse Compiler for Java 3.42"));
+        assertEquals(0, ForkedTool.parseFeatureVersion("javac 12345678901234567890"));
+    }
+
+    /**
+     * The version is obtained by invoking the compiler selected by the toolchain.
+     */
+    @Test
+    void readsVersionOfToolchainCompiler() {
+        Path bin = Path.of(System.getProperty("java.home"), "bin");
+        assumeTrue(
+                Files.isRegularFile(bin.resolve("javac")) || Files.isRegularFile(bin.resolve("javac.exe")),
+                "needs a JDK, not a JRE");
+        Toolchain tc = mock(Toolchain.class);
+        when(tc.findTool("javac")).thenReturn(AbstractCompilerMojo.defaultExecutable());
+        AbstractCompilerMojo mojo = newMojo(tc);
+        ForkedCompiler compiler = assertInstanceOf(ForkedCompiler.class, mojo.compiler());
+        assertEquals(Runtime.version().feature(), compiler.getFeatureVersion());
+    }
+
+    /**
      * The compiler executable of the toolchain must be forked.
      */
     @Test
