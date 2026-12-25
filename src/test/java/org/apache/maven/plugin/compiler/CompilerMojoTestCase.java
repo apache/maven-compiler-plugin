@@ -58,6 +58,9 @@ import org.apache.maven.testing.plugin.stubs.ProducedArtifactStub;
 import org.apache.maven.testing.plugin.stubs.ProjectStub;
 import org.apache.maven.testing.plugin.stubs.SessionMock;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -276,6 +279,58 @@ public class CompilerMojoTestCase {
         assertOutputFileDoesNotExist(testCompileMojo, "foo", "TestCompile3TestCase.class");
         assertOutputFileExists(testCompileMojo, "foo", "TestCompile4TestCase.class");
         assertOutputFileDoesNotExist(compileMojo, "foo", "TestCompile4TestCase.class");
+    }
+
+    /**
+     * The generated-source directory is needed for implicit annotation processing with a Java 17 compiler,
+     * even when Maven itself runs on a more recent JDK.
+     */
+    @Test
+    @EnabledOnOs({OS.LINUX, OS.MAC})
+    @Basedir("${basedir}/target/test-classes/unit/compiler-fork-test")
+    public void testForkedCompilerBeforeJava23(
+            @InjectMojo(goal = "compile", pom = "plugin-config.xml") CompilerMojo mojo, @TempDir Path directory)
+            throws IOException {
+        testForkedCompilerVersion(mojo, directory, "17.0.21", true);
+    }
+
+    /**
+     * The generated-source directory must not be created for implicit processing on a compiler
+     * from a newer JDK, even if Maven itself runs on a JDK older than 23.
+     */
+    @Test
+    @EnabledOnOs({OS.LINUX, OS.MAC})
+    @Basedir("${basedir}/target/test-classes/unit/compiler-fork-test")
+    public void testForkedCompilerAfterJava23(
+            @InjectMojo(goal = "compile", pom = "plugin-config.xml") CompilerMojo mojo, @TempDir Path directory)
+            throws IOException {
+        testForkedCompilerVersion(mojo, directory, "29-ea", false);
+    }
+
+    /**
+     * Emulates javac's version response without requiring another JDK on the test machine.
+     * The wrapper delegates the actual compilation to the running JDK.
+     */
+    private static void testForkedCompilerVersion(
+            CompilerMojo mojo, Path directory, String version, boolean generatedSourcesExpected) throws IOException {
+        Path executable = directory.resolve("javac wrapper");
+        String javac = AbstractCompilerMojo.defaultExecutable().replace("'", "'\\''");
+        Files.writeString(
+                executable,
+                "#!/bin/sh\n"
+                        + "if [ \"$1\" = '-version' ]; then\n"
+                        + "  echo 'javac " + version + "' >&2\n"
+                        + "  exit 0\n"
+                        + "fi\n"
+                        + "exec '" + javac + "' \"$@\"\n");
+        assertTrue(executable.toFile().setExecutable(true));
+        mojo.executable = executable.toString();
+        mojo.outputDirectory = directory.resolve("classes");
+        mojo.generatedSourcesDirectory = directory.resolve("generated-sources");
+        mojo.rebuildStrategy = null;
+        mojo.execute();
+        assertOutputFileExists(mojo, "foo", "TestCompile1.class");
+        assertEquals(generatedSourcesExpected, Files.isDirectory(mojo.generatedSourcesDirectory));
     }
 
     /**
