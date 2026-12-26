@@ -18,7 +18,6 @@
  */
 package org.apache.maven.plugin.compiler;
 
-import javax.lang.model.SourceVersion;
 import javax.tools.DiagnosticListener;
 import javax.tools.JavaCompiler;
 import javax.tools.JavaFileManager;
@@ -37,7 +36,6 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Deque;
-import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -47,6 +45,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 
 import org.apache.maven.api.JavaPathType;
 import org.apache.maven.api.PathType;
@@ -537,20 +536,18 @@ public class ToolExecutor {
     /**
      * Ensures that the given value is non-null, replacing null values by the latest version.
      */
-    private static SourceVersion nonNullOrLatest(SourceVersion release) {
-        return (release != null) ? release : SourceVersion.latest();
+    private static JavaRelease nonNullOrLatest(JavaRelease release) {
+        return (release != null) ? release : JavaRelease.LATEST;
     }
 
     /**
      * Groups all sources files first by Java release versions, then by module names.
-     * The elements are sorted in the order of {@link SourceVersion} enumeration values,
-     * with null version sorted last on the assumption that they will be for the latest
-     * version supported by the runtime environment.
+     * The elements are sorted by feature number, using the runtime version for unspecified releases.
      *
      * @return the given sources grouped by Java release versions and module names
      */
     private Collection<SourcesForRelease> groupByReleaseAndModule() {
-        var result = new EnumMap<SourceVersion, SourcesForRelease>(SourceVersion.class);
+        var result = new TreeMap<JavaRelease, SourcesForRelease>();
         for (SourceDirectory directory : sourceDirectories) {
             /*
              * We need an entry for every versions even if there is no source to compile for a version.
@@ -745,7 +742,7 @@ public class ToolExecutor {
             Path outputForRelease = outputDirectory;
             if (isVersioned) {
                 outputForRelease = Files.createDirectories(
-                        directoryHierarchy.outputDirectoryForReleases(outputForRelease, unit.release));
+                        directoryHierarchy.outputDirectoryForRelease(outputForRelease, unit.release));
             }
             fileManager.setLocationFromPaths(StandardLocation.CLASS_OUTPUT, Set.of(outputForRelease));
             // Records that a compilation unit completed, updating the baseline for the next phase.

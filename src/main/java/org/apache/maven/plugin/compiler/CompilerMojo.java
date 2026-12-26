@@ -18,7 +18,6 @@
  */
 package org.apache.maven.plugin.compiler;
 
-import javax.lang.model.SourceVersion;
 import javax.tools.DiagnosticListener;
 import javax.tools.JavaFileObject;
 import javax.tools.OptionChecker;
@@ -338,7 +337,7 @@ public class CompilerMojo extends AbstractCompilerMojo {
 
     /**
      * {@return the output directory of each target Java version}
-     * By convention, {@link SourceVersion#RELEASE_0} stands for the base version.
+     * By convention, {@link JavaRelease#BASE} stands for the base version.
      *
      * @throws IOException if this method needs to walk through directories and that operation failed
      *
@@ -346,22 +345,26 @@ public class CompilerMojo extends AbstractCompilerMojo {
      *             May be removed after we drop support of the old way to do multi-release.
      */
     @Deprecated(since = "4.0.0")
-    private TreeMap<SourceVersion, Path> getOutputDirectoryPerVersion() throws IOException {
+    private TreeMap<JavaRelease, Path> getOutputDirectoryPerVersion() throws IOException {
         final Path root = DirectoryHierarchy.PACKAGE.outputDirectoryForReleases(outputDirectory);
         if (Files.notExists(root)) {
             return null;
         }
-        final var paths = new TreeMap<SourceVersion, Path>();
+        final var paths = new TreeMap<JavaRelease, Path>();
         try (Stream<Path> stream = Files.walk(root, 1)) {
             stream.forEach((path) -> {
-                SourceVersion version;
+                JavaRelease version;
                 if (path.equals(root)) {
                     path = outputDirectory;
-                    version = SourceVersion.RELEASE_0;
+                    version = JavaRelease.BASE;
                 } else {
+                    String name = path.getFileName().toString();
                     try {
-                        version = SourceVersion.valueOf("RELEASE_" + path.getFileName());
-                    } catch (IllegalArgumentException e) {
+                        version = new JavaRelease(Integer.parseInt(name));
+                        if (version.feature() < 0 || !version.toString().equals(name)) {
+                            throw new NumberFormatException(name);
+                        }
+                    } catch (NumberFormatException e) {
                         throw new CompilationFailureException("Invalid version number for " + path, e);
                     }
                 }
@@ -391,7 +394,7 @@ public class CompilerMojo extends AbstractCompilerMojo {
      */
     @Deprecated(since = "4.0.0")
     private String addImplicitDependencies(final ToolExecutor executor) throws IOException {
-        final TreeMap<SourceVersion, Path> paths = getOutputDirectoryPerVersion();
+        final TreeMap<JavaRelease, Path> paths = getOutputDirectoryPerVersion();
         /*
          * Search for the module name. If many module-info classes are found,
          * the most basic one (with lowest Java release number) is selected.

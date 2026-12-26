@@ -105,12 +105,21 @@ public enum DirectoryHierarchy {
      * @return the directory for the classes of the specified version
      */
     public Path outputDirectoryForReleases(Path outputDirectory, SourceVersion release) {
+        return outputDirectoryForRelease(outputDirectory, (release != null) ? JavaRelease.from(release) : null);
+    }
+
+    /**
+     * Returns the output directory even if the release is newer than the JDK running Maven.
+     *
+     * @param outputDirectory the base directory for compiled classes
+     * @param release the feature number, or {@code null} for the default release
+     * @return the directory for the classes of the specified version
+     */
+    Path outputDirectoryForRelease(Path outputDirectory, JavaRelease release) {
         if (release == null) {
-            release = SourceVersion.latestSupported();
+            release = JavaRelease.from(SourceVersion.latestSupported());
         }
-        String version = release.name(); // TODO: replace by runtimeVersion() in Java 18.
-        version = version.substring(version.lastIndexOf('_') + 1);
-        return outputDirectoryForReleases(outputDirectory).resolve(version);
+        return outputDirectoryForReleases(outputDirectory).resolve(release.toString());
     }
 
     /**

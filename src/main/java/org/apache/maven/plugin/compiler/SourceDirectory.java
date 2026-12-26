@@ -18,7 +18,6 @@
  */
 package org.apache.maven.plugin.compiler;
 
-import javax.lang.model.SourceVersion;
 import javax.tools.JavaFileObject;
 
 import java.nio.file.Files;
@@ -122,7 +121,7 @@ final class SourceDirectory {
      *
      * @see #getSpecificVersion()
      */
-    final SourceVersion release;
+    final JavaRelease release;
 
     /**
      * Whether the {@linkplain #release} is a version other than the base version.
@@ -131,7 +130,7 @@ final class SourceDirectory {
      * stands for the default, which is usually the runtime version), and therefore is considered versioned if
      * some non-null releases exist.
      *
-     * @see #completeIfVersioned(SourceVersion)
+     * @see #completeIfVersioned(int)
      */
     private boolean isVersioned;
 
@@ -174,7 +173,7 @@ final class SourceDirectory {
             List<String> excludes,
             JavaFileObject.Kind fileKind,
             String moduleName,
-            SourceVersion release,
+            JavaRelease release,
             Path outputDirectory,
             JavaFileObject.Kind outputFileKind) {
         this.root = Objects.requireNonNull(root);
@@ -197,50 +196,22 @@ final class SourceDirectory {
      *
      * @param baseVersion the Java release target by the non-versioned classes
      */
-    private void completeIfVersioned(SourceVersion baseVersion) {
-        @SuppressWarnings("LocalVariableHidesMemberVariable")
-        SourceVersion release = this.release;
-        isVersioned = (release != baseVersion);
+    private void completeIfVersioned(int baseVersion) {
+        isVersioned = (release == null || release.feature() != baseVersion);
         if (isVersioned) {
-            if (release == null) {
-                release = SourceVersion.latestSupported();
-                // `this.release` intentionally left to null.
-            }
             var hierarchy = (moduleName != null) ? DirectoryHierarchy.MODULE_SOURCE : DirectoryHierarchy.PACKAGE;
-            outputDirectory = hierarchy.outputDirectoryForReleases(outputDirectory, release);
+            outputDirectory = hierarchy.outputDirectoryForRelease(outputDirectory, release);
         }
     }
 
     /**
-     * {@return the target version as an object from the Java tools API}
+     * {@return the Java feature number of the target version}
      *
      * @param root the source directory for which to get the target version
      * @throws UnsupportedVersionException if the version string cannot be parsed
      */
-    static Optional<SourceVersion> targetVersion(final SourceRoot root) {
-        return root.targetVersion().map(Version::toString).map(SourceDirectory::parse);
-    }
-
-    /**
-     * Parses the given version string.
-     * This method parses the version with {@link Runtime.Version#parse(String)}.
-     * Therefore, for Java 8, the version shall be "8", not "1.8".
-     *
-     * @param version the version to parse, or null or empty if none
-     * @return the parsed version, or {@code null} if the given string was null or empty
-     * @throws UnsupportedVersionException if the version string cannot be parsed
-     */
-    static SourceVersion parse(final String version) {
-        if (version == null || version.isBlank()) {
-            return null;
-        }
-        try {
-            var parsed = Runtime.Version.parse(version);
-            return SourceVersion.valueOf("RELEASE_" + parsed.feature());
-            // TODO: Replace by return SourceVersion.valueOf(v) after upgrade to Java 18.
-        } catch (IllegalArgumentException e) {
-            throw new UnsupportedVersionException("Illegal version number: \"" + version + '"', e);
-        }
+    static Optional<JavaRelease> targetVersion(final SourceRoot root) {
+        return root.targetVersion().map(Version::toString).map(JavaRelease::parse);
     }
 
     /**
@@ -254,7 +225,7 @@ final class SourceDirectory {
      */
     static List<SourceDirectory> fromProject(
             Stream<SourceRoot> compileSourceRoots, String defaultRelease, Path outputDirectory) {
-        var release = parse(defaultRelease); // May be null.
+        var release = JavaRelease.parse(defaultRelease); // May be null.
         var roots = new ArrayList<SourceDirectory>();
         compileSourceRoots.forEach((SourceRoot source) -> {
             Path directory = source.directory();
@@ -276,11 +247,20 @@ final class SourceDirectory {
                         outputFileKind));
             }
         });
-        roots.stream()
+        var releases = roots.stream()
                 .map((dir) -> dir.release)
                 .filter(Objects::nonNull)
-                .min(SourceVersion::compareTo)
-                .ifPresent((baseVersion) -> roots.forEach((dir) -> dir.completeIfVersioned(baseVersion)));
+                .mapToInt(JavaRelease::feature)
+                .summaryStatistics();
+        if (releases.getCount() != 0) {
+            // The running JDK cannot tell us the default release of a newer compiler.
+            // Guessing it could put the wrong classes in the base directory.
+            if (releases.getCount() < roots.size() && releases.getMax() > JavaRelease.LATEST.feature()) {
+                throw new UnsupportedVersionException(
+                        "Specify a <targetVersion> for each source or set <release> when targeting a newer JDK.");
+            }
+            roots.forEach((dir) -> dir.completeIfVersioned(releases.getMin()));
+        }
         return roots;
     }
 
@@ -297,7 +277,7 @@ final class SourceDirectory {
      */
     static List<SourceDirectory> fromPluginConfiguration(
             List<String> compileSourceRoots, String moduleName, String defaultRelease, Path outputDirectory) {
-        var release = parse(defaultRelease); // May be null.
+        var release = JavaRelease.parse(defaultRelease); // May be null.
         var roots = new ArrayList<SourceDirectory>(compileSourceRoots.size());
         for (String file : compileSourceRoots) {
             Path directory = Path.of(file);
@@ -353,7 +333,7 @@ final class SourceDirectory {
      * there is no such subdirectory (which doesn't mean that the user did not specified a Java version).
      * If non-empty, the returned value is the value of <var>n</var> in {@code META-INF/versions/n}.
      */
-    public Optional<SourceVersion> getSpecificVersion() {
+    public Optional<JavaRelease> getSpecificVersion() {
         return Optional.ofNullable(isVersioned ? release : null);
     }
 
@@ -380,7 +360,7 @@ final class SourceDirectory {
                     && excludes.equals(other.excludes)
                     && fileKind == other.fileKind
                     && Objects.equals(moduleName, other.moduleName)
-                    && release == other.release
+                    && Objects.equals(release, other.release)
                     && outputDirectory.equals(other.outputDirectory)
                     && outputFileKind == other.outputFileKind;
         }

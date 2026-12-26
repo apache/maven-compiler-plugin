@@ -31,12 +31,16 @@ import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import org.apache.maven.api.JavaPathType;
 import org.apache.maven.api.PathScope;
 import org.apache.maven.api.Project;
 import org.apache.maven.api.Session;
+import org.apache.maven.api.SourceRoot;
+import org.apache.maven.api.Version;
 import org.apache.maven.api.di.Inject;
 import org.apache.maven.api.di.Provides;
 import org.apache.maven.api.di.Singleton;
@@ -58,6 +62,7 @@ import org.apache.maven.testing.plugin.stubs.ProducedArtifactStub;
 import org.apache.maven.testing.plugin.stubs.ProjectStub;
 import org.apache.maven.testing.plugin.stubs.SessionMock;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -323,6 +328,52 @@ public class CompilerMojoTestCase {
         assertEquals(CompilerStub.COMPILER_ID, testCompileMojo.compilerId);
         testCompileMojo.execute();
         assertCompilerStubOutputFileExists(testCompileMojo);
+    }
+
+    /**
+     * A compiler selected for the build can support a newer release than the JDK running Maven.
+     */
+    @Test
+    @Basedir("${basedir}/target/test-classes/unit/compiler-one-output-file-test")
+    public void testReleaseNewerThanRunningJdk(
+            @InjectMojo(goal = "compile", pom = "plugin-config.xml") CompilerMojo compileMojo) {
+        String release = Integer.toString(Runtime.version().feature() + 1);
+        compileMojo.release = release;
+        compileMojo.execute();
+        assertCompilerStubOutputFileExists(compileMojo);
+
+        List<String> options = CompilerStub.getOptions();
+        int index = options.indexOf("--release");
+        assertTrue(index >= 0);
+        assertEquals(release, options.get(index + 1));
+    }
+
+    /**
+     * A multi-release build needs an unambiguous output directory for each release.
+     */
+    @Test
+    public void testMultiReleaseNewerThanRunningJdk(@TempDir Path directory) throws IOException {
+        int feature = Runtime.version().feature() + 1;
+        Version version = mock(Version.class);
+        doReturn(Integer.toString(feature)).when(version).toString();
+        SourceRoot base = mock(SourceRoot.class);
+        SourceRoot other = mock(SourceRoot.class);
+        doReturn(Files.createDirectory(directory.resolve("base"))).when(base).directory();
+        doReturn(Files.createDirectory(directory.resolve("other"))).when(other).directory();
+        doReturn(Optional.of(version)).when(base).targetVersion();
+
+        Path output = directory.resolve("classes");
+        var failure = assertThrows(
+                UnsupportedVersionException.class,
+                () -> SourceDirectory.fromProject(Stream.of(base, other), null, output));
+        assertTrue(failure.getMessage().contains("<targetVersion>"));
+
+        String release = Integer.toString(feature + 1);
+        var roots = SourceDirectory.fromProject(Stream.of(base, other), release, output);
+        assertEquals(output, roots.get(0).getOutputDirectory());
+        assertEquals(
+                output.resolve("META-INF/versions").resolve(release),
+                roots.get(1).getOutputDirectory());
     }
 
     /**
