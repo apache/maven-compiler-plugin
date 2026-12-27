@@ -26,7 +26,7 @@ body:
     id: problem
     attributes:
       label: Problem
-      description: What you are trying to do, and what stops you today.
+      description: What are you trying to do? How do you work around the problem today?
     validations:
       required: true
 
@@ -34,6 +34,6 @@ body:
     id: proposal
     attributes:
       label: Proposal
-      description: The change you suggest, and the alternatives you considered.
+      description: Give an example of the result you want, alternatives you considered and existing behavior that should stay compatible.
     validations:
       required: true
