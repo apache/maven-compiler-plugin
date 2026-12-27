@@ -35,7 +35,10 @@ import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class DependencyStateTest {
@@ -117,12 +120,16 @@ class DependencyStateTest {
     @Test
     void toleratesMissingClasspathDirectory() throws Exception {
         Path missingMainOutput = temporaryDirectory.resolve("target/classes");
+        Log log = mock(Log.class);
 
         assertFalse(hasChanged(
                 Arrays.asList(missingMainOutput, dependency("dependency.jar", 1_000, 1)),
                 Collections.emptyList(),
                 BUILD_START,
-                0));
+                0,
+                log));
+        verify(log, never()).warn(anyString());
+
         // Once target/classes is created and populated, the change must be detected.
         Files.createDirectories(missingMainOutput);
         Path classFile = missingMainOutput.resolve("org/example/Foo.class");
@@ -158,6 +165,12 @@ class DependencyStateTest {
 
     private boolean hasChanged(List<Path> classpath, List<Path> modulepath, Instant buildStartTime, int staleMillis)
             throws Exception {
+        return hasChanged(classpath, modulepath, buildStartTime, staleMillis, mock(Log.class));
+    }
+
+    private boolean hasChanged(
+            List<Path> classpath, List<Path> modulepath, Instant buildStartTime, int staleMillis, Log log)
+            throws Exception {
         IncrementalBuildHelper helper = mock(IncrementalBuildHelper.class);
         when(helper.getMojoStatusDirectory()).thenReturn(temporaryDirectory.toFile());
         return DependencyState.hasChanged(
@@ -165,8 +178,7 @@ class DependencyStateTest {
                 temporaryDirectory.resolve("output").toFile(),
                 paths(classpath),
                 paths(modulepath),
-                new DependencyState.Configuration(
-                        Collections.emptySet(), buildStartTime, staleMillis, mock(Log.class), false));
+                new DependencyState.Configuration(Collections.emptySet(), buildStartTime, staleMillis, log, false));
     }
 
     private static List<String> paths(List<Path> paths) {
