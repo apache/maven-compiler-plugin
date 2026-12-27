@@ -50,7 +50,7 @@ body:
     id: reproducer
     attributes:
       label: Minimal reproducer
-      description: A project or the steps that show the bug, and the command you ran. Run it yourself before you post it.
+      description: Give the compiler configuration, JDK and command. Run the reproducer before filing. For incremental builds, list the initial build, edit and rebuild, and which files recompiled.
     validations:
       required: true
 

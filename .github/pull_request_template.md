@@ -13,7 +13,7 @@ Fill in each section; write "none" where nothing applies. An unticked box beats 
 
 ### How it was verified
 
-<!-- The commands you ran and their result, for example: `mvn -P run-its verify` passed. -->
+<!-- Give the command and result. For a fix, name the regression test and what it did before and after the change. -->
 
 ### Not run or not covered
 
