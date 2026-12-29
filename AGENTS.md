@@ -30,3 +30,8 @@ Follow [CONTRIBUTING.md](CONTRIBUTING.md). Keep one concern per PR and show fail
 ## Security
 
 Report vulnerabilities privately via [SECURITY.md](SECURITY.md). Before reporting scan findings, read it and the linked threat model.
+
+## Regression checks
+
+For incremental compilation, change one source after a clean build and check the resulting
+class files against a fresh build.
