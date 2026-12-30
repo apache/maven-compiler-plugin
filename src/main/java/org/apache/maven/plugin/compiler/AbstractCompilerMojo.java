@@ -167,6 +167,9 @@ public abstract class AbstractCompilerMojo extends AbstractMojo {
     @Parameter(property = "maven.compiler.showDeprecation", defaultValue = "false")
     private boolean showDeprecation;
 
+    @Parameter(property = "maven.compiler.showLint")
+    private String showLint;
+
     /**
      * Set to <code>true</code> to optimize the compiled code using the compiler's optimization methods.
      * @deprecated This property is a no-op in {@code javac}.
@@ -849,6 +852,9 @@ public abstract class AbstractCompilerMojo extends AbstractMojo {
         compilerConfiguration.setVerbose(verbose);
 
         compilerConfiguration.setShowWarnings(showWarnings);
+        if (showLint != null && !showLint.isEmpty()) {
+            compilerConfiguration.addCompilerCustomArgument("-Xlint:" + showLint, null);
+        }
 
         compilerConfiguration.setFailOnWarning(failOnWarning);
 
