@@ -294,7 +294,9 @@ public class TestCompilerMojo extends AbstractCompilerMojo {
                     }
                     String fileName =
                             Paths.get(pathException.getKey()).getFileName().toString();
-                    getLog().warn("Can't extract module name from " + fileName + ": " + cause.getMessage());
+                    getLog().warn("Can't extract module name from " + fileName + ": " + cause.getMessage()
+                            + ". Check the dependency's module descriptor or automatic module name;"
+                            + " module-path placement may be affected.");
                 }
             } catch (IOException e) {
                 throw new RuntimeException(e);

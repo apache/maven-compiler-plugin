@@ -22,3 +22,5 @@ assert 2 == log.count("[WARNING] Can't extract module name from geronimo-servlet
 /* Invalid module name: '2' is not a Java identifier */)
 assert 2 == log.count("[WARNING] Can't extract module name from jdom-1.0.jar: "
 /* JDOMAbout$Author.class found in top-level directory (unnamed package not allowed in module) */)
+
+assert log.count("module-path placement may be affected.") == 4
