@@ -34,6 +34,7 @@ import org.codehaus.plexus.compiler.CompilerResult;
  */
 public class CompilerStub implements Compiler {
     private boolean shouldFail;
+    private CompilerConfiguration compilerConfiguration;
 
     public CompilerStub() {
         this(false);
@@ -70,6 +71,7 @@ public class CompilerStub implements Compiler {
 
     @Override
     public CompilerResult performCompile(CompilerConfiguration compilerConfiguration) throws CompilerException {
+        this.compilerConfiguration = compilerConfiguration;
         File outputDir = new File(compilerConfiguration.getOutputLocation());
 
         try {
@@ -90,5 +92,9 @@ public class CompilerStub implements Compiler {
     @Override
     public String[] createCommandLine(CompilerConfiguration compilerConfiguration) {
         return new String[0];
+    }
+
+    public CompilerConfiguration getCompilerConfiguration() {
+        return compilerConfiguration;
     }
 }

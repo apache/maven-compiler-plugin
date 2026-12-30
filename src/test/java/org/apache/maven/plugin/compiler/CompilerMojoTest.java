@@ -24,6 +24,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -231,7 +232,8 @@ class CompilerMojoTest {
     void testCompilerArgs(CompilerMojo compilerMojo) throws Exception {
         setUpCompilerMojoTestEnv(compilerMojo);
 
-        setVariableValueToObject(compilerMojo, "compilerManager", new CompilerManagerStub());
+        CompilerManagerStub compilerManagerStub = new CompilerManagerStub();
+        setVariableValueToObject(compilerMojo, "compilerManager", compilerManagerStub);
 
         compilerMojo.execute();
 
@@ -240,6 +242,11 @@ class CompilerMojoTest {
         assertEquals(
                 Arrays.asList("key1=value1", "-Xlint", "-my&special:param-with+chars/not>allowed_in_XML_element_names"),
                 compilerMojo.compilerArgs);
+
+        Map<String, String> customArguments =
+                compilerManagerStub.getCompilerStub().getCompilerConfiguration().getCustomCompilerArgumentsAsMap();
+
+        assertTrue(customArguments.containsKey("-Xlint:all,-options,-path"));
     }
 
     @Test

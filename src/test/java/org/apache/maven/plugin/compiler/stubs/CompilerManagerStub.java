@@ -26,6 +26,7 @@ import org.codehaus.plexus.compiler.manager.CompilerManager;
  */
 public class CompilerManagerStub implements CompilerManager {
     private boolean shouldFail;
+    private CompilerStub compilerStub;
 
     public CompilerManagerStub() {
         this(false);
@@ -37,6 +38,11 @@ public class CompilerManagerStub implements CompilerManager {
 
     @Override
     public Compiler getCompiler(String compilerId) {
-        return new CompilerStub(shouldFail);
+        compilerStub = new CompilerStub(shouldFail);
+        return compilerStub;
+    }
+
+    public CompilerStub getCompilerStub() {
+        return compilerStub;
     }
 }
