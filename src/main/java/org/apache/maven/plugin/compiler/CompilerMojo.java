@@ -303,7 +303,9 @@ public class CompilerMojo extends AbstractCompilerMojo {
                         cause = cause.getCause();
                     }
                     String fileName = pathException.getKey().getName();
-                    getLog().warn("Can't extract module name from " + fileName + ": " + cause.getMessage());
+                    getLog().warn("Can't extract module name from " + fileName + ": " + cause.getMessage()
+                            + ". Check the dependency's module descriptor or automatic module name;"
+                            + " module-path placement may be affected.");
                 }
 
                 JavaModuleDescriptor moduleDescriptor = resolvePathsResult.getMainModuleDescriptor();
