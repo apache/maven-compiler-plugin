@@ -74,11 +74,13 @@ final class CachedSourceInfo {
     int[] dependencies;
 
     /**
-     * Whether a modification of this source requires the recompilation of all files.
-     * This is {@code true} if this source declares constants or annotations that other sources
-     * may use without leaving any trace in the bytecode.
+     * Hash of the constants and annotation types declared by this source, or an empty array if none.
+     * Other sources may use them without leaving any trace in the bytecode.
+     * Therefore, all files need to be recompiled if this hash changed.
+     *
+     * @see DependencyGraphBuilder#constantsHash()
      */
-    boolean rebuildAllIfModified;
+    byte[] constantsHash = DependencyGraphBuilder.NO_CONSTANTS;
 
     /**
      * Creates new information for the given source and target directories.

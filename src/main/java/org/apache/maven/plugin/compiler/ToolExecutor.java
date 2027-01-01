@@ -19,6 +19,7 @@
 package org.apache.maven.plugin.compiler;
 
 import javax.lang.model.SourceVersion;
+import javax.tools.DiagnosticCollector;
 import javax.tools.DiagnosticListener;
 import javax.tools.JavaCompiler;
 import javax.tools.JavaFileManager;
@@ -27,6 +28,7 @@ import javax.tools.StandardJavaFileManager;
 import javax.tools.StandardLocation;
 
 import java.io.IOException;
+import java.io.StringWriter;
 import java.io.UncheckedIOException;
 import java.io.Writer;
 import java.nio.charset.Charset;
@@ -941,6 +943,83 @@ public class ToolExecutor {
         if (noSourcesToCompile()) {
             return true;
         }
+        final boolean success;
+        if (isPartialBuild && IncrementalBuild.needOutputFileRecorder(incrementalBuild)) {
+            success = compileModifiedSources(compiler, configuration, otherOutput);
+        } else {
+            success = compileSources(compiler, configuration, listener, otherOutput);
+        }
+
+        // Performs post-compilation tasks such as logging and writing incremental build cache.
+        if (listener instanceof DiagnosticLogger diagnostic) {
+            diagnostic.logSummary();
+        }
+        if (success && incrementalBuild != null) {
+            incrementalBuild.writeCache();
+            incrementalBuild = null;
+        }
+        return success;
+    }
+
+    /**
+     * Compiles the modified source files, then compiles all source files if it appears to be necessary.
+     * The second compilation is needed if the value of a constant changed, because the bytecode of the classes
+     * that use a constant contains a copy of its value without reference to the class declaring that constant.
+     * The messages of the first compilation are reported only if there is no second compilation.
+     *
+     * @param compiler the compiler
+     * @param configuration the options to give to the Java compiler
+     * @param otherOutput where to write additional output from the compiler
+     * @return whether the compilation succeeded
+     * @throws IOException if an error occurred while reading or writing a file
+     */
+    private boolean compileModifiedSources(
+            final JavaCompiler compiler, final Options configuration, final Writer otherOutput) throws IOException {
+        copyDependencyValues();
+        final var originalDependencies = new LinkedHashMap<>(dependencies);
+        final var diagnostics = new DiagnosticCollector<JavaFileObject>();
+        final var output = new StringWriter();
+        String causeOfRebuild = null;
+        try {
+            final boolean success = compileSources(compiler, configuration, diagnostics, output);
+            if (success) {
+                causeOfRebuild = incrementalBuild.constantChanges();
+            }
+            if (causeOfRebuild == null) {
+                return success;
+            }
+        } finally {
+            if (causeOfRebuild == null) { // Also executed if an exception was thrown.
+                diagnostics.getDiagnostics().forEach(listener::report);
+                otherOutput.write(output.toString());
+            }
+        }
+        logger.debug(causeOfRebuild);
+        incrementalBuild.markRebuildStarted();
+        sourceFiles = incrementalBuild.markAllSources();
+        isPartialBuild = false;
+        dependencies.clear();
+        dependencies.putAll(originalDependencies);
+        sourcesForDebugFile.clear();
+        return compileSources(compiler, configuration, listener, otherOutput);
+    }
+
+    /**
+     * Compiles the current list of source files.
+     *
+     * @param compiler the compiler
+     * @param configuration the options to give to the Java compiler
+     * @param diagnosticListener where to send the compilation warnings and errors
+     * @param otherOutput where to write additional output from the compiler
+     * @return whether the compilation succeeded
+     * @throws IOException if an error occurred while reading or writing a file
+     */
+    private boolean compileSources(
+            JavaCompiler compiler,
+            final Options configuration,
+            final DiagnosticListener<? super JavaFileObject> diagnosticListener,
+            final Writer otherOutput)
+            throws IOException {
 
         // Determine project type once from all units before processing.
         final Collection<SourcesForRelease> units = groupByReleaseAndModule();
@@ -951,7 +1030,8 @@ public class ToolExecutor {
             compiler = new WorkaroundForPatchModule(compiler);
         }
         boolean success = true;
-        try (StandardJavaFileManager fileManager = compiler.getStandardFileManager(listener, LOCALE, encoding)) {
+        try (StandardJavaFileManager fileManager =
+                compiler.getStandardFileManager(diagnosticListener, LOCALE, encoding)) {
             setDependencyPaths(fileManager);
             if (!generatedSourceDirectories.isEmpty()) {
                 fileManager.setLocationFromPaths(StandardLocation.SOURCE_OUTPUT, generatedSourceDirectories);
@@ -989,7 +1069,8 @@ public class ToolExecutor {
                 if (!unit.files.isEmpty()) {
                     Iterable<? extends JavaFileObject> sources = fileManager.getJavaFileObjectsFromPaths(unit.files);
                     JavaCompiler.CompilationTask task;
-                    task = compiler.getTask(otherOutput, recorder, listener, configuration.options, null, sources);
+                    task = compiler.getTask(
+                            otherOutput, recorder, diagnosticListener, configuration.options, null, sources);
                     success = task.call();
                     if (!success) {
                         break;
@@ -999,15 +1080,6 @@ public class ToolExecutor {
             }
         } catch (UncheckedIOException e) {
             throw e.getCause();
-        }
-
-        // Performs post-compilation tasks such as logging and writing incremental build cache.
-        if (listener instanceof DiagnosticLogger diagnostic) {
-            diagnostic.logSummary();
-        }
-        if (success && incrementalBuild != null) {
-            incrementalBuild.writeCache();
-            incrementalBuild = null;
         }
         return success;
     }
