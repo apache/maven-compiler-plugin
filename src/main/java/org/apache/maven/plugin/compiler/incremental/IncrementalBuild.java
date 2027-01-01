@@ -132,7 +132,7 @@ public final class IncrementalBuild {
      * New source files are absent from this map.
      * This map is filled by {@link #inputFileTreeChanges()}.
      *
-     * @see #constantChanges()
+     * @see #constantChanges(boolean)
      */
     private final Map<Path, byte[]> previousConstants;
 
@@ -783,20 +783,24 @@ public final class IncrementalBuild {
     /**
      * Detects whether the constants or the annotation types declared by the recompiled sources have changed.
      * The sources that use them cannot all be found by bytecode analysis, so everything needs to be rebuilt.
-     * This method should be invoked after the successful compilation of {@link #getModifiedSources()},
+     * This method should be invoked after the compilation of {@link #getModifiedSources()},
      * because the value of a constant is known only after compilation, and before {@link #writeCache()}.
      *
+     * <p>If the compilation failed, the new values are unknown. The error may be caused by a class file compiled
+     * with the old value of a constant, so this method assumes that all constants in modified sources changed.</p>
+     *
+     * @param success whether the compilation succeeded
      * @return {@code null} if the project does not need to be rebuilt, otherwise a message saying why to rebuild
      * @throws IOException if an error occurred while reading a class file
      */
-    public String constantChanges() throws IOException {
+    public String constantChanges(final boolean success) throws IOException {
         final List<SourceFile> modified = getModifiedSources();
         final var graph = new DependencyGraphBuilder(modified);
         for (SourceFile source : modified) {
             final byte[] previous = previousConstants.get(source.file);
             if (previous != null) {
                 byte[] current = DependencyGraphBuilder.NO_CONSTANTS;
-                if (!source.outputFilesNotExist()) {
+                if (success && !source.outputFilesNotExist()) {
                     graph.dependencies(source);
                     current = graph.constantsHash();
                 }
@@ -811,7 +815,7 @@ public final class IncrementalBuild {
 
     /**
      * Marks all source files as modified and returns them.
-     * This method should be invoked when {@link #constantChanges()} returned a non-null value.
+     * This method should be invoked when {@link #constantChanges(boolean)} returned a non-null value.
      *
      * @return all source files
      */

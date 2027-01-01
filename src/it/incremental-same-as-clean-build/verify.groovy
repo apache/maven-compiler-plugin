@@ -20,4 +20,6 @@
 // The comparison of class files is done by the "reference" module. This script only verifies which edits
 // caused a full rebuild: neither a method body nor a method signature should, even in a file declaring constants.
 def content = new File( basedir, 'build.log' ).text
-assert content.count( 'Recompiling all files because a source file declaring constants or annotations changed' ) == 2
+assert content.count( 'Recompiling all files because a source file declaring constants or annotations changed' ) == 3
+// No full rebuild for another reason. The only other occurrence would be a cache that cannot be reused.
+assert content.count( 'Recompiling all files because' ) == 3

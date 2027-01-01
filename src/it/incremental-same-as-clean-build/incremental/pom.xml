@@ -59,6 +59,9 @@ under the License.
                   case 'constant':
                     replace( 'Constants', 'CODE = 1', 'CODE = 5' )
                     break
+                  case 'parent':
+                    replace( 'Child', 'extends FirstParent', 'extends SecondParent' )
+                    break
                   case 'annotation':
                     replace( 'Marker', 'default 1', 'default 2' )
                     break

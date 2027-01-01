@@ -19,6 +19,9 @@
 package org.apache.maven.plugin.compiler.incremental;
 
 import java.io.IOException;
+import java.lang.classfile.AnnotationElement;
+import java.lang.classfile.AnnotationValue;
+import java.lang.classfile.AttributedElement;
 import java.lang.classfile.Attributes;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassModel;
@@ -182,26 +185,66 @@ final class BytecodeAnalyzer {
                 .ifPresent((attribute) -> attribute.classes().stream()
                         .filter((info) -> className.equals(info.innerClass().asInternalName()))
                         .forEach((info) -> declaration.append(' ').append(info.flagsMask())));
-        cm.superclass().ifPresent((parent) -> declaration.append('\n').append(parent.asInternalName()));
+        // A class can inherit constants without declaring any, in which case they depend on its parents.
+        boolean hasParent = false;
+        if (cm.superclass().isPresent()) {
+            final String parent = cm.superclass().get().asInternalName();
+            declaration.append('\n').append(parent);
+            hasParent = !parent.equals("java/lang/Object");
+        }
         for (ClassEntry parent : cm.interfaces()) {
             declaration.append('\n').append(parent.asInternalName());
+            hasParent = true;
         }
-        builder.addDeclaration(declaration.toString(), false);
+        addDeprecation(cm, declaration);
+        builder.addDeclaration(declaration.toString(), hasParent);
         for (FieldModel field : cm.fields()) {
-            if (!field.flags().has(AccessFlag.PRIVATE)) {
-                field.findAttribute(Attributes.constantValue())
-                        .ifPresent((attribute) -> builder.addDeclaration(
-                                className
-                                        + '\n'
-                                        + field.fieldName().stringValue()
-                                        + '\n'
-                                        + field.fieldType().stringValue()
-                                        + '\n'
-                                        + field.flags().flagsMask()
-                                        + '\n'
-                                        + attribute.constant().constantValue(),
-                                true));
+            if (field.flags().has(AccessFlag.SYNTHETIC)) {
+                continue;
+            }
+            final var constant = field.findAttribute(Attributes.constantValue());
+            final boolean isConstant = constant.isPresent() && !field.flags().has(AccessFlag.PRIVATE);
+            // If the class has a parent, any field (even private) can hide an inherited constant.
+            if (isConstant || hasParent) {
+                declaration.setLength(0);
+                declaration
+                        .append(className)
+                        .append('\n')
+                        .append(field.fieldName().stringValue())
+                        .append('\n')
+                        .append(field.fieldType().stringValue())
+                        .append('\n')
+                        .append(field.flags().flagsMask());
+                addDeprecation(field, declaration);
+                constant.ifPresent((attribute) ->
+                        declaration.append('\n').append(attribute.constant().constantValue()));
+                builder.addDeclaration(declaration.toString(), true);
             }
         }
+    }
+
+    /**
+     * Appends the values of the {@link Deprecated} annotation, because they determine the warnings
+     * emitted by the compiler for the classes that use the annotated element.
+     *
+     * @param element the class or field which may be deprecated
+     * @param declaration where to append the annotation values
+     */
+    private static void addDeprecation(final AttributedElement element, final StringBuilder declaration) {
+        element.findAttribute(Attributes.runtimeVisibleAnnotations())
+                .ifPresent((attribute) -> attribute.annotations().stream()
+                        .filter((annotation) -> annotation.className().equalsString("Ljava/lang/Deprecated;"))
+                        .forEach((annotation) -> {
+                            declaration.append("\n@Deprecated");
+                            for (AnnotationElement value : annotation.elements()) {
+                                if (value.value() instanceof AnnotationValue.OfConstant constant) {
+                                    declaration
+                                            .append(' ')
+                                            .append(value.name().stringValue())
+                                            .append('=')
+                                            .append(constant.resolvedValue());
+                                }
+                            }
+                        }));
     }
 }
