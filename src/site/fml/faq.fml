@@ -45,5 +45,44 @@ under the License.
         <p>Read <a href="examples/jpms_args.html">jpms.args</a> for all the details.</p>
       </answer>
     </faq>
+    <faq id="annotation-processors-with-module-info">
+      <question>Why do annotation processors stop running after adding <code>module-info.java</code>?</question>
+      <answer>
+        <p>When a project has no <code>module-info.java</code>, the compiler plugin places project dependencies on
+          <code>-classpath</code>. When <code>module-info.java</code> is present, dependencies required by the module
+          descriptor are moved to <code>--module-path</code> (and during <code>testCompile</code>, a test
+          <code>module-info.java</code> moves all test dependencies to <code>--module-path</code>, leaving
+          <code>-classpath</code> empty). When no processor path is specified, <code>javac</code> searches only
+          <code>-classpath</code> and never <code>--module-path</code> for annotation processors, so processors on the
+          module path are no longer discovered automatically. Starting with JDK 23, <code>javac</code> also disables
+          implicit annotation processor discovery from <code>-classpath</code> by default.</p>
+        <p>To run annotation processors reliably in modular projects (and on JDK 23+), declare them explicitly with
+          <a href="compile-mojo.html#annotationProcessorPaths"><code>annotationProcessorPaths</code></a>, which passes
+          the resolved artifacts and their transitive dependencies to <code>javac</code> via
+          <code>-processorpath</code>:</p>
+        <source><![CDATA[<plugin>
+  <groupId>org.apache.maven.plugins</groupId>
+  <artifactId>maven-compiler-plugin</artifactId>
+  <configuration>
+    <annotationProcessorPaths>
+      <path>
+        <groupId>org.sample</groupId>
+        <artifactId>sample-annotation-processor</artifactId>
+        <version>1.2.3</version>
+      </path>
+    </annotationProcessorPaths>
+  </configuration>
+</plugin>]]></source>
+        <p>In <code>javac</code>, the compilation paths (<code>--module-path</code> and <code>-classpath</code>) are
+          separate from the annotation processor runtime environment. If you configure
+          <code>--processor-module-path</code> manually through
+          <a href="compile-mojo.html#compilerArgs"><code>compilerArgs</code></a> instead of using
+          <code>annotationProcessorPaths</code>, <code>javac</code> resolves processor modules against its own JVM boot
+          layer and does not automatically add non-default JDK modules. As explained in the
+          <a href="https://mail.openjdk.org/pipermail/jigsaw-dev/2016-November/010201.html">OpenJDK jigsaw-dev discussion</a>,
+          any extra JDK module required by such a processor must be added with <code>-J--add-modules=...</code>, which
+          also requires setting <a href="compile-mojo.html#fork"><code>fork</code></a> to <code>true</code>.</p>
+      </answer>
+    </faq>
   </part>
 </faqs>
