@@ -133,8 +133,15 @@ public class OutputFileRecorderTest implements OptionChecker {
      * New instances are created on each invocation for simulating a new Maven execution.
      */
     private List<SourceFile> walk() throws IOException {
+        return walk(null);
+    }
+
+    /**
+     * Creates the source files of the given module, or of a project without module if the name is null.
+     */
+    private List<SourceFile> walk(final String moduleName) throws IOException {
         final SourceDirectory directory = SourceDirectory.fromPluginConfiguration(
-                        List.of(sourceDirectory.toString()), null, null, outputDirectory)
+                        List.of(sourceDirectory.toString()), moduleName, null, outputDirectory)
                 .get(0);
         final var files = new ArrayList<SourceFile>();
         try (var stream = Files.walk(sourceDirectory)) {
@@ -152,14 +159,22 @@ public class OutputFileRecorderTest implements OptionChecker {
      * Compiles the given source files using the recorder provided by the given incremental build helper.
      */
     private void compile(final List<SourceFile> sources) throws IOException {
+        compile(sources, List.of());
+    }
+
+    /**
+     * Compiles the given source files with the given options.
+     */
+    private void compile(final List<SourceFile> sources, final List<String> options) throws IOException {
         final JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         try (StandardJavaFileManager fileManager = compiler.getStandardFileManager(null, null, null)) {
             fileManager.setLocationFromPaths(StandardLocation.CLASS_OUTPUT, List.of(outputDirectory));
             final Iterable<? extends JavaFileObject> units = fileManager.getJavaFileObjectsFromPaths(
                     sources.stream().map((s) -> s.file).toList());
-            final JavaFileManager recorder = new OutputFileRecorder(fileManager, sources);
-            assertTrue(compiler.getTask(null, recorder, null, List.of(), null, units)
-                    .call());
+            final OutputFileRecorder recorder = new OutputFileRecorder(fileManager, sources);
+            final JavaCompiler.CompilationTask task = compiler.getTask(null, recorder, null, options, null, units);
+            recorder.listen(task);
+            assertTrue(task.call());
         }
     }
 
@@ -243,6 +258,35 @@ public class OutputFileRecorderTest implements OptionChecker {
         assertFalse(other.hasSimpleJavaOutputFile());
         assertTrue(simple.hasSimpleJavaOutputFile());
         assertFalse(other.outputFilesNotExist());
+    }
+
+    /**
+     * Verifies the output files of a module compiled with the {@code --release} option.
+     * In this case, {@code javac} does not use the file manager for creating the class files.
+     * The output files shall be correct also after a second compilation during the same build.
+     *
+     * @throws IOException if an error occurred while compiling or writing the files
+     */
+    @Test
+    public void testRecordFromModuleWithRelease() throws IOException {
+        Files.writeString(sourceDirectory.resolve("module-info.java"), "module m.b {}");
+        final List<SourceFile> sources = walk("m.b");
+        final Path module = outputDirectory.resolve("m.b");
+        for (int i = 0; i < 2; i++) {
+            compile(sources, List.of("--release", "17", "--module-source-path", "m.b=" + sourceDirectory));
+            assertEquals(
+                    Set.of(module.resolve("module-info.class")),
+                    find(sources, "module-info.java").getOutputFiles());
+            assertEquals(
+                    Set.of("Foo.class", "Foo$Inner.class", "Foo$1.class", "Bar.class"),
+                    outputFilenames(find(sources, "Foo.java")));
+            for (SourceFile source : sources) {
+                for (Path output : source.getOutputFiles()) {
+                    assertTrue(Files.exists(output), output.toString());
+                }
+                source.markForRecompilation();
+            }
+        }
     }
 
     /**

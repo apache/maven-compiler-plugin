@@ -820,7 +820,7 @@ public final class IncrementalBuild {
      * @return all source files
      */
     public List<SourceFile> markAllSources() {
-        sourceFiles.forEach((source) -> source.isNewOrModified = true);
+        sourceFiles.forEach(SourceFile::markForRecompilation);
         return sourceFiles;
     }
 

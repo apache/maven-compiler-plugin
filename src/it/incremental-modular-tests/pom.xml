@@ -23,7 +23,7 @@ under the License.
   <artifactId>incremental-modular-tests</artifactId>
   <version>1.0-SNAPSHOT</version>
   <description>Tests that the incremental build tracks the dependencies between the test classes of a modular project
-    which uses the Maven 3 layout. This IT removes a method of a test class used by another test class.</description>
+    which uses the Maven 3 layout. This IT changes a constant, then removes methods of test classes used by other test classes.</description>
   <build>
     <pluginManagement>
       <plugins>
@@ -48,7 +48,10 @@ under the License.
           <source>// Ensure that the modification times differ even on file systems with coarse granularity.
             Thread.sleep( 2000 )
             def f = new File( project.basedir, 'src/test/java/it/Helper.java' )
-            f.write( f.text.replace( 'static void run() {}', '' ) )</source>
+            def text = f.text
+            // The first call changes a constant, the second call removes the methods.
+            f.write( text.contains( 'VALUE = 1' ) ? text.replace( 'VALUE = 1', 'VALUE = 2' )
+                                                  : text.replace( 'static void run() {}', '' ) )</source>
         </configuration>
         <dependencies>
           <dependency>
