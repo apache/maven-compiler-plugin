@@ -1083,6 +1083,9 @@ public class ToolExecutor {
                     JavaCompiler.CompilationTask task;
                     task = compiler.getTask(
                             otherOutput, recorder, diagnosticListener, configuration.options, null, sources);
+                    if (recorder instanceof OutputFileRecorder r) {
+                        r.listen(task);
+                    }
                     success = task.call();
                     if (!success) {
                         break;

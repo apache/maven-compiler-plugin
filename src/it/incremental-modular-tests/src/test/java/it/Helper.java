@@ -19,5 +19,11 @@
 package it;
 
 class Helper {
+    static final int VALUE = 1;
+
+    static void run() {}
+}
+
+class SecondHelper {
     static void run() {}
 }

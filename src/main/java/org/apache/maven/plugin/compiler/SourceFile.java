@@ -120,10 +120,12 @@ public final class SourceFile {
      * {@code true} if the output files were explicitly specified during the current build.
      * If {@code false}, the output files, if non-null, were determined by heuristic rules
      * or were {@linkplain #setPreviousOutputFiles copied from the previous build}.
-     * In the latter cases, the first call to {@link #addOutputFile(ClassDesc, Path)} discards those files.
+     * In the latter cases, the first call to {@link #addOutputFile(ClassDesc, Path)}
+     * or {@link #addOutputClass(ClassDesc)} discards those files.
      *
      * @see #getOutputFiles()
      * @see #addOutputFile(ClassDesc, Path)
+     * @see #addOutputClass(ClassDesc)
      */
     private boolean explicitOutputFiles;
 
@@ -183,6 +185,7 @@ public final class SourceFile {
      */
     public boolean hasSimpleJavaOutputFile() {
         if (isJava()) {
+            resolveOutputClasses();
             if (outputFiles == null) {
                 return true;
             }
@@ -224,6 +227,7 @@ public final class SourceFile {
      * Returns {@code false} if at least one file exists or in case of doubt.
      */
     public boolean outputFilesNotExist() {
+        resolveOutputClasses();
         if (outputFiles == null) {
             return Files.notExists(getStandardOutputFile());
         }
@@ -271,6 +275,7 @@ public final class SourceFile {
      */
     @SuppressWarnings("ReturnOfCollectionOrArrayField")
     public Collection<Path> getOutputFiles() throws IOException {
+        resolveOutputClasses();
         if (outputFiles == null) {
             // Heuristic rules, used only if we could not get this information from the compiler.
             final Path output = getStandardOutputFile();
@@ -314,12 +319,56 @@ public final class SourceFile {
      */
     public void addOutputFile(@Nonnull final ClassDesc classname, @Nonnull final Path output) {
         if (explicitOutputFiles) {
+            resolveOutputClasses();
             outputClasses = append(outputClasses, classname);
             outputFiles = append(outputFiles, output);
         } else {
             outputClasses = Collections.singleton(classname); // Slightly more compact than Set.of(…).
             outputFiles = Collections.singleton(output); // May replace heuristic rules.
             explicitOutputFiles = true;
+        }
+    }
+
+    /**
+     * Declares a class generated from this source file when the compiler did not say where the file is written.
+     * The path is inferred from the class name when first needed, which should be after the compilation.
+     * This method does nothing if the output files are already known by calls to {@link #addOutputFile addOutputFile(…)}.
+     *
+     * @param classname name of the generated class
+     */
+    public void addOutputClass(@Nonnull final ClassDesc classname) {
+        if (!explicitOutputFiles) {
+            outputClasses = Collections.singleton(classname);
+            outputFiles = null; // May discard the files of the previous build.
+            explicitOutputFiles = true;
+        } else if (outputFiles == null) {
+            outputClasses = append(outputClasses, classname);
+        }
+    }
+
+    /**
+     * Marks this source file as modified and forgets that its output files were declared by the compiler.
+     * This method shall be invoked before this file is compiled a second time during the same build.
+     * Otherwise, the files of the first compilation would be handled as if they were written by the second one.
+     */
+    public void markForRecompilation() {
+        isNewOrModified = true;
+        explicitOutputFiles = false;
+    }
+
+    /**
+     * Infers the output files from the classes declared by {@link #addOutputClass(ClassDesc)}, if any.
+     */
+    private void resolveOutputClasses() {
+        if (explicitOutputFiles && outputFiles == null) {
+            final Path outputDirectory = directory.getOutputDirectory();
+            final var files = new LinkedHashSet<Path>();
+            for (ClassDesc classname : outputClasses) {
+                final String descriptor = classname.descriptorString(); // "Lpackage/Name;"
+                files.add(
+                        outputDirectory.resolve(descriptor.substring(1, descriptor.length() - 1) + CLASS_FILE_SUFFIX));
+            }
+            outputFiles = files;
         }
     }
 
@@ -331,7 +380,7 @@ public final class SourceFile {
      * @param target the directory where the files are now
      */
     void moveOutputFiles(final Path source, final Path target) {
-        if (explicitOutputFiles) {
+        if (explicitOutputFiles && outputFiles != null) {
             final var files = new LinkedHashSet<Path>();
             for (Path output : outputFiles) {
                 files.add(output.startsWith(source) ? target.resolve(source.relativize(output)) : output);
