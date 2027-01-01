@@ -382,6 +382,11 @@ public class ToolExecutor {
                     configuration,
                     incrementalBuildConfig,
                     mojo.showCompilationChanges);
+            if (checkDepends) {
+                // Needed even if everything is rebuilt, because the result is saved for the next build.
+                incrementalBuild.scanDependencies(
+                        dependencies, getOutputDirectoryOfPreviousPhase(), mojo.fileExtensions);
+            }
             String causeOfRebuild = null;
             if (checkSources) {
                 // Should be first, because this method deletes output files of removed sources.
@@ -391,8 +396,7 @@ public class ToolExecutor {
                 causeOfRebuild = incrementalBuild.markNewOrModifiedSources();
             }
             if (checkDepends && causeOfRebuild == null) {
-                List<String> fileExtensions = mojo.fileExtensions;
-                causeOfRebuild = incrementalBuild.dependencyChanges(dependencies.values(), fileExtensions);
+                causeOfRebuild = incrementalBuild.dependencyChanges();
             }
             if (checkOptions && causeOfRebuild == null) {
                 causeOfRebuild = incrementalBuild.optionChanges();
@@ -401,6 +405,7 @@ public class ToolExecutor {
                 if (!sourceFiles.isEmpty()) { // Avoid misleading message such as "all sources changed".
                     logger.debug(causeOfRebuild);
                 }
+                incrementalBuild.markRebuildStarted();
             } else {
                 isPartialBuild = true;
                 sourceFiles = incrementalBuild.getModifiedSources();

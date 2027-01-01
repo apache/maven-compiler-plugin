@@ -1,0 +1,98 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+package org.apache.maven.plugin.compiler.incremental;
+
+import java.io.IOException;
+import java.nio.file.FileVisitResult;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.Collection;
+
+/**
+ * State of a dependency at the time of a build, for detecting changes in the next build.
+ *
+ * @param type  identifier of the path type (class-path, module-path, <i>etc.</i>)
+ * @param path  path to the JAR file or directory
+ * @param stamp value computed from the size and modification time of the file, or of all files in the directory
+ */
+record DependencyState(String type, String path, long stamp) {
+    /**
+     * Computes the current state of the given dependency.
+     * A dependency which does not exist is accepted, because the compiler ignores it.
+     * For example, there is no directory of main classes when a project contains only tests.
+     *
+     * @param type identifier of the path type
+     * @param root path to the JAR file or directory
+     * @param fileExtensions extensions of the files to check (usually "jar" and "class")
+     * @return current state of the dependency
+     * @throws IOException if an error occurred while reading file attributes
+     */
+    static DependencyState of(final String type, final Path root, final Collection<String> fileExtensions)
+            throws IOException {
+        final long[] stamp = new long[1];
+        if (Files.isDirectory(root)) {
+            final Path directory = root.toRealPath(); // Because `walkFileTree` does not follow symbolic links.
+            Files.walkFileTree(directory, new SimpleFileVisitor<>() {
+                @Override
+                public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
+                    // Use a sum because the iteration order of files in a directory is unspecified.
+                    stamp[0] += stamp(file, directory.relativize(file).toString(), fileExtensions);
+                    return FileVisitResult.CONTINUE;
+                }
+            });
+        } else {
+            stamp[0] = stamp(root, "", fileExtensions);
+        }
+        return new DependencyState(type, root.toString(), stamp[0]);
+    }
+
+    /**
+     * Computes a value which changes when the given file is modified.
+     *
+     * @param file the file to check
+     * @param name name to include in the computation
+     * @param fileExtensions extensions of the files to check
+     * @return value computed from the file attributes, or 0 if the file does not exist or shall be ignored
+     * @throws IOException if an error occurred while reading file attributes
+     */
+    private static long stamp(final Path file, final String name, final Collection<String> fileExtensions)
+            throws IOException {
+        final String filename = file.getFileName().toString();
+        final int s = filename.lastIndexOf('.');
+        if (s < 0 || !fileExtensions.contains(filename.substring(s + 1)) || !Files.isRegularFile(file)) {
+            return 0;
+        }
+        final BasicFileAttributes attributes = Files.readAttributes(file, BasicFileAttributes.class);
+        long hash = mix(name.hashCode()) + attributes.size();
+        hash = mix(hash) + attributes.lastModifiedTime().toMillis();
+        return mix(hash);
+    }
+
+    /**
+     * Distributes the bits of the given value, so that similar values do not cancel each other when added.
+     * This is the finalizer of the SplitMix64 algorithm.
+     */
+    private static long mix(long value) {
+        value = (value ^ (value >>> 30)) * 0xBF58476D1CE4E5B9L;
+        value = (value ^ (value >>> 27)) * 0x94D049BB133111EBL;
+        return value ^ (value >>> 31);
+    }
+}
