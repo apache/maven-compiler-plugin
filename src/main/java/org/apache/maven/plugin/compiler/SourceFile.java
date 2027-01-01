@@ -324,6 +324,23 @@ public final class SourceFile {
     }
 
     /**
+     * Updates the paths of the output files declared by the compiler after their directory has been moved.
+     * Files which are not in the {@code source} directory are unchanged.
+     *
+     * @param source the directory where the compiler wrote the files
+     * @param target the directory where the files are now
+     */
+    void moveOutputFiles(final Path source, final Path target) {
+        if (explicitOutputFiles) {
+            final var files = new LinkedHashSet<Path>();
+            for (Path output : outputFiles) {
+                files.add(output.startsWith(source) ? target.resolve(source.relativize(output)) : output);
+            }
+            outputFiles = files;
+        }
+    }
+
+    /**
      * Adds an element in the given collection if not already present. For compactness reason,
      * {@code SourceFile} uses {@link Collections#singleton(Object)} by default because the vast
      * majority of {@code .java} source files will have exactly one {@code .class} output file.

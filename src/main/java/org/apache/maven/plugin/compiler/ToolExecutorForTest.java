@@ -25,6 +25,7 @@ import javax.tools.JavaFileObject;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -396,9 +397,25 @@ class ToolExecutorForTest extends ToolExecutor {
     @Override
     public boolean compile(JavaCompiler compiler, Options configuration, Writer otherOutput) throws IOException {
         addModuleOptions(configuration); // Effective only once.
-        try (var r = ModuleDirectoryRemover.create(outputDirectory, directoryLevelToRemove)) {
-            return super.compile(compiler, configuration, otherOutput);
+        return super.compile(compiler, configuration, otherOutput);
+    }
+
+    /**
+     * Temporarily adds the module name in the output directory if the project uses the Maven 3 layout.
+     * The paths recorded during the compilation contain the module name, so they need to be updated
+     * when the directory is restored.
+     */
+    @Override
+    Closeable useCompilerOutputLayout() throws IOException {
+        final ModuleDirectoryRemover remover = ModuleDirectoryRemover.create(outputDirectory, directoryLevelToRemove);
+        if (remover == null) {
+            return null;
         }
+        final Path moduleDirectory = outputDirectory.resolve(directoryLevelToRemove);
+        return () -> {
+            remover.close();
+            sourceFiles.forEach((source) -> source.moveOutputFiles(moduleDirectory, outputDirectory));
+        };
     }
 
     /**
