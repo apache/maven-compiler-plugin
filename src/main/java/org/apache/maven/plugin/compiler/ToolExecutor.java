@@ -180,12 +180,6 @@ public class ToolExecutor {
     private IncrementalBuild incrementalBuild;
 
     /**
-     * Whether only a subset of the files will be compiled. This flag can be {@code true} only when
-     * incremental build is enabled and detected that some files do not need to be recompiled.
-     */
-    private boolean isPartialBuild;
-
-    /**
      * Where to send the compilation warning (never {@code null}). If a null value was specified
      * to the constructor, then this listener sends the warnings to the Maven {@linkplain #logger}.
      */
@@ -407,7 +401,6 @@ public class ToolExecutor {
                 }
                 incrementalBuild.markRebuildStarted();
             } else {
-                isPartialBuild = true;
                 sourceFiles = incrementalBuild.getModifiedSources();
                 if (sourceFiles.stream().allMatch(SourceFile::isEmptyOrIgnorable)) {
                     incrementalBuildConfig.clear(); // Prevent this method to be executed twice.
@@ -464,6 +457,10 @@ public class ToolExecutor {
      * @param fileManager the file manager where to set the dependency paths
      */
     private void setDependencyPaths(final StandardJavaFileManager fileManager) throws IOException {
+        if (!hasModuleDeclaration) {
+            // Ensure that dependency-free projects also enter the CLASS_PATH branch below.
+            dependencies.putIfAbsent(JavaPathType.CLASSES, List.of());
+        }
         final var unresolvedPaths = new ArrayList<Path>();
         if (isPartialBuild && !hasModuleDeclaration) {
             /*
@@ -485,7 +482,7 @@ public class ToolExecutor {
                 if (location.isPresent()) { // Cannot use `Optional.ifPresent(…)` because of checked IOException.
                     var value = location.get();
                     if (value == StandardLocation.CLASS_PATH) {
-                        if (isPartialBuild && !hasModuleDeclaration) {
+                        if (!hasModuleDeclaration) {
                             /*
                              * From https://docs.oracle.com/en/java/javase/24/docs/specs/man/javac.html:
                              * "When compiling code for one or more modules, the class output directory will
