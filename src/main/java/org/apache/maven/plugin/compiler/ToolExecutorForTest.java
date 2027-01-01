@@ -18,7 +18,6 @@
  */
 package org.apache.maven.plugin.compiler;
 
-import javax.lang.model.SourceVersion;
 import javax.tools.DiagnosticListener;
 import javax.tools.JavaCompiler;
 import javax.tools.JavaFileObject;
@@ -173,7 +172,7 @@ class ToolExecutorForTest extends ToolExecutor {
          * In this case, the option values are directories of main class files of the patched module.
          * This block only prepares an empty map for each module. Maps are filled in the next block.
          */
-        final var patchedModules = new LinkedHashMap<String, NavigableMap<SourceVersion, Path>>();
+        final var patchedModules = new LinkedHashMap<String, NavigableMap<JavaRelease, Path>>();
         for (SourceDirectory dir : sourceDirectories) {
             String moduleToPatch = dir.moduleName;
             if (moduleToPatch == null) {
@@ -203,9 +202,8 @@ class ToolExecutorForTest extends ToolExecutor {
          * main classes for each module that exists in both the main code and the tests.
          * Note that a module may exist only in the `META-INF/versions-modular/` directory.
          */
-        addDirectoryIfModule(
-                mainOutputDirectory, moduleNameFromPackageHierarchy, SourceVersion.RELEASE_0, patchedModules);
-        addModuleDirectories(mainOutputDirectory, SourceVersion.RELEASE_0, patchedModules);
+        addDirectoryIfModule(mainOutputDirectory, moduleNameFromPackageHierarchy, JavaRelease.BASE, patchedModules);
+        addModuleDirectories(mainOutputDirectory, JavaRelease.BASE, patchedModules);
         Path versionsDirectory = DirectoryHierarchy.MODULE_SOURCE.outputDirectoryForReleases(mainOutputDirectory);
         if (Files.exists(versionsDirectory)) {
             List<Path> asList;
@@ -213,14 +211,16 @@ class ToolExecutorForTest extends ToolExecutor {
                 asList = paths.toList();
             }
             for (Path path : asList) {
-                SourceVersion version;
+                JavaRelease version;
                 try {
-                    version = SourceDirectory.parse(path.getFileName().toString());
+                    version = JavaRelease.parse(path.getFileName().toString());
                 } catch (UnsupportedVersionException e) {
                     logger.debug(e);
                     continue;
                 }
-                addModuleDirectories(path, version, patchedModules);
+                if (version != null) {
+                    addModuleDirectories(path, version, patchedModules);
+                }
             }
         }
         /*
@@ -229,7 +229,7 @@ class ToolExecutorForTest extends ToolExecutor {
          * of the main directory, but could also be in `META-INF/versions-modular/`.
          */
         patchedModules.forEach((moduleToPatch, directories) -> {
-            Map.Entry<SourceVersion, Path> base = directories.firstEntry();
+            Map.Entry<JavaRelease, Path> base = directories.firstEntry();
             if (base != null) {
                 mainOutputDirectoryForModules.putIfAbsent(moduleToPatch, base.getValue());
             }
@@ -256,7 +256,7 @@ class ToolExecutorForTest extends ToolExecutor {
      * @throws IOException if an error occurred while scanning the directories
      */
     private void addModuleDirectories(
-            Path directory, SourceVersion version, Map<String, NavigableMap<SourceVersion, Path>> addTo)
+            Path directory, JavaRelease version, Map<String, NavigableMap<JavaRelease, Path>> addTo)
             throws IOException {
 
         try (Stream<Path> paths = Files.list(directory)) {
@@ -278,10 +278,10 @@ class ToolExecutorForTest extends ToolExecutor {
     private static void addDirectoryIfModule(
             Path directory,
             String moduleName,
-            SourceVersion version,
-            Map<String, NavigableMap<SourceVersion, Path>> addTo) {
+            JavaRelease version,
+            Map<String, NavigableMap<JavaRelease, Path>> addTo) {
 
-        NavigableMap<SourceVersion, Path> versions = addTo.get(moduleName);
+        NavigableMap<JavaRelease, Path> versions = addTo.get(moduleName);
         if (versions != null && Files.isRegularFile(directory.resolve(MODULE_INFO + CLASS_FILE_SUFFIX))) {
             versions.putIfAbsent(version, directory);
         }

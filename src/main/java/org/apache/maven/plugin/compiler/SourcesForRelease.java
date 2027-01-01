@@ -18,8 +18,6 @@
  */
 package org.apache.maven.plugin.compiler;
 
-import javax.lang.model.SourceVersion;
-
 import java.io.Closeable;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -45,7 +43,7 @@ final class SourcesForRelease implements Closeable {
      * @see #getReleaseString()
      * @see SourceDirectory#release
      */
-    final SourceVersion release;
+    final JavaRelease release;
 
     /**
      * All source files. This is the union of all {@link SourceFile#file} for this {@linkplain #release}.
@@ -94,7 +92,7 @@ final class SourcesForRelease implements Closeable {
      *
      * @param release the release for this set of sources, or {@code null} if the user did not specified a release
      */
-    SourcesForRelease(SourceVersion release) {
+    SourcesForRelease(JavaRelease release) {
         this.release = release;
         files = new ArrayList<>();
         roots = new LinkedHashMap<>();
@@ -107,11 +105,7 @@ final class SourcesForRelease implements Closeable {
      * @return the release number as a string, or {@code null} if none
      */
     String getReleaseString() {
-        if (release == null) {
-            return null;
-        }
-        var version = release.name();
-        return version.substring(version.lastIndexOf('_') + 1);
+        return (release != null) ? release.toString() : null;
     }
 
     /**
