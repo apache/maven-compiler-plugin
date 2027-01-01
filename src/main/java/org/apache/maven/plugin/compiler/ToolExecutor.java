@@ -27,6 +27,7 @@ import javax.tools.JavaFileObject;
 import javax.tools.StandardJavaFileManager;
 import javax.tools.StandardLocation;
 
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.StringWriter;
 import java.io.UncheckedIOException;
@@ -115,7 +116,7 @@ public class ToolExecutor {
      * @see StandardLocation#SOURCE_PATH
      * @see StandardLocation#MODULE_SOURCE_PATH
      */
-    private List<SourceFile> sourceFiles;
+    List<SourceFile> sourceFiles;
 
     /**
      * Whether the project contains or is assumed to contain a {@code module-info.java} file.
@@ -927,6 +928,18 @@ public class ToolExecutor {
     }
 
     /**
+     * Temporarily changes the output directory to the layout expected by the compiler, if different.
+     * The returned object restores the final layout. It is closed after the compilation and before the output
+     * files are analyzed, so that the cache of the incremental build contains the final paths.
+     *
+     * @return a handler for restoring the output directory, or {@code null} if there is nothing to restore
+     * @throws IOException if an error occurred while moving a directory
+     */
+    Closeable useCompilerOutputLayout() throws IOException {
+        return null;
+    }
+
+    /**
      * Runs the compilation task.
      *
      * @param compiler the compiler
@@ -1028,8 +1041,9 @@ public class ToolExecutor {
             compiler = new WorkaroundForPatchModule(compiler);
         }
         boolean success = true;
-        try (StandardJavaFileManager fileManager =
-                compiler.getStandardFileManager(diagnosticListener, LOCALE, encoding)) {
+        try (Closeable layout = useCompilerOutputLayout();
+                StandardJavaFileManager fileManager =
+                        compiler.getStandardFileManager(diagnosticListener, LOCALE, encoding)) {
             setDependencyPaths(fileManager);
             if (!generatedSourceDirectories.isEmpty()) {
                 fileManager.setLocationFromPaths(StandardLocation.SOURCE_OUTPUT, generatedSourceDirectories);
