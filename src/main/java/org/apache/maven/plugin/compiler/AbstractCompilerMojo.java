@@ -604,7 +604,9 @@ public abstract class AbstractCompilerMojo implements Mojo {
      * <p><b>{@code sources}:</b>
      * recompile source files modified since the last build, or using a modified source file.
      * This check is based on the modification times of source files
-     * rather than the modification times of the {@code *.class} files.</p>
+     * rather than the modification times of the {@code *.class} files.
+     * All source files are recompiled if a modified source file declares non-private constants or annotations,
+     * because their usages cannot always be found in the {@code *.class} files.</p>
      *
      * <p><b>{@code classes}:</b>
      * recompile source files ({@code *.java}) associated to no output file ({@code *.class})

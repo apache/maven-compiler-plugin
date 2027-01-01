@@ -63,7 +63,7 @@ public final class IncrementalBuild {
      *
      * @see #writeCache()
      */
-    private static final long MAGIC_NUMBER = -8163803035240576918L;
+    private static final long MAGIC_NUMBER = -8163803035240576917L;
 
     /**
      * Flags in the binary output file telling whether the source and/or target directory changed.
@@ -278,7 +278,8 @@ public final class IncrementalBuild {
      *     <li>The file path as a sibling of the previous file, unless a new root directory has been specified.</li>
      *     <li>Last modification time of the source file, in milliseconds since January 1st.</li>
      *     <li>If {@link #OMITTED_OUTPUT_FILE} is unset, dependencies as an array of indexes
-     *         to other {@link SourceFile} entries in the cache file.</li>
+     *         to other {@link SourceFile} entries in the cache file,
+     *         followed by whether a modification of the source requires the recompilation of all files.</li>
      *   </ul></li>
      * </ul>
      *
@@ -357,6 +358,7 @@ public final class IncrementalBuild {
                                 out.writeInt(dependency.indexInCacheFile);
                             }
                         }
+                        out.writeBoolean(graph.rebuildAllIfModified());
                     }
                     previousParent = sourceFile.getParent();
                 }
@@ -463,6 +465,7 @@ public final class IncrementalBuild {
                         }
                         info.dependencies = dependencies;
                     }
+                    info.rebuildAllIfModified = in.readBoolean();
                 }
                 if (previousBuild.put(srcFile, info) != null) {
                     throw new IOException("Duplicated source file declared in the cache: " + srcFile);
@@ -498,6 +501,7 @@ public final class IncrementalBuild {
         }
         boolean rebuild = false;
         boolean allChanged = true;
+        boolean untraceable = false; // Whether a modified source may be used without leaving a trace in the bytecode.
         final var added = new ArrayList<Path>();
         final var graph = new DependencyGraphResolver(previousBuild);
         for (final SourceFile source : sourceFiles) {
@@ -529,6 +533,8 @@ public final class IncrementalBuild {
                     return causeOfRebuild("at least one source file changed", false)
                             .toString();
                 }
+                untraceable |=
+                        previous.rebuildAllIfModified && source.lastModified - previous.lastModified > staleMillis;
             } else if (!source.ignoreModification) {
                 if (showCompilationChanges) {
                     added.add(source.file);
@@ -547,7 +553,7 @@ public final class IncrementalBuild {
             if (allChanged) {
                 return causeOfRebuild("all source files changed", false).toString();
             }
-            if (!rebuild) {
+            if (!(rebuild | untraceable)) {
                 return incompleteRebuild();
             }
         }
@@ -558,6 +564,11 @@ public final class IncrementalBuild {
          */
         for (Map.Entry<Path, CachedSourceInfo> removed : previousBuild.entrySet()) {
             removed.getValue().deleteClassFiles(removed.getKey());
+            untraceable |= removed.getValue().rebuildAllIfModified;
+        }
+        if (untraceable) {
+            return causeOfRebuild("a source file declaring constants or annotations changed", false)
+                    .toString();
         }
         if (!rebuildOnRemove) {
             return incompleteRebuild();

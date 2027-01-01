@@ -22,17 +22,28 @@ import java.io.IOException;
 import java.lang.classfile.Attributes;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassModel;
+import java.lang.classfile.FieldModel;
 import java.lang.classfile.constantpool.ClassEntry;
 import java.lang.classfile.constantpool.PoolEntry;
+import java.lang.classfile.constantpool.Utf8Entry;
 import java.lang.constant.ClassDesc;
+import java.lang.reflect.AccessFlag;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Dependency analyze using the standard {@code java.lang.classfile} API, available since JDK 24.
  */
 final class BytecodeAnalyzer {
+    /**
+     * Internal name of a class in a descriptor or in a signature, without the leading {@code 'L'}.
+     */
+    private static final Pattern CLASS_IN_DESCRIPTOR =
+            Pattern.compile("L((?:[^;<>()\\[./:]++/)*+[^;<>()\\[./:]++)[;<]");
+
     /**
      * The dependency graph builder which needs to parse bytecodes
      */
@@ -101,25 +112,64 @@ final class BytecodeAnalyzer {
         final ClassDesc symbol = tc.asSymbol();
         final String className = tc.asInternalName();
         if (isAnonymous(cm, className)) {
+            // No other source can use this class, but this class can use other sources.
             builder.removeAnonymousClass(symbol);
-        } else {
-            /*
-             * Scan the constant pool for all class references (fields, methods, parent types, etc.).
-             *  This covers compile-time constants (static final primitives) whose values are inlined
-             * by javac — the referencing class has no GETSTATIC instruction, but the resolved class
-             * is still present in the constant pool.
-             */
-            for (PoolEntry entry : cm.constantPool()) {
-                if (entry instanceof ClassEntry ce) {
-                    // TODO: replace by the following condition on JDK 25:
-                    //  !ce.matches(symbol)
-                    if (!className.equals(ce.asInternalName())) {
-                        dependencies.add(ce.asSymbol());
+        }
+        /*
+         * Scan the constant pool for all class references (fields, methods, parent types, etc.).
+         * Types that appear only in the declaration of a field, method, record component or local variable,
+         * as a type argument, or as an annotation, have no `ClassEntry`. They are found in the descriptors
+         * and signatures, which are stored as UTF-8 entries. A string which looks like a descriptor
+         * without being one is harmless, as it can only cause the recompilation of more files than needed.
+         */
+        for (PoolEntry entry : cm.constantPool()) {
+            if (entry instanceof ClassEntry ce) {
+                // TODO: replace by the following condition on JDK 25:
+                //  !ce.matches(symbol)
+                if (!className.equals(ce.asInternalName())) {
+                    dependencies.add(ce.asSymbol());
+                }
+            } else if (entry instanceof Utf8Entry text) {
+                final String value = text.stringValue();
+                if (value.indexOf(';') > 0) {
+                    final Matcher matcher = CLASS_IN_DESCRIPTOR.matcher(value);
+                    while (matcher.find()) {
+                        if (!className.equals(matcher.group(1))) {
+                            dependencies.add(ClassDesc.ofInternalName(matcher.group(1)));
+                        }
                     }
                 }
             }
-            builder.addClassAnalysis(dependencies.toArray(ClassDesc[]::new));
-            dependencies.clear();
         }
+        builder.addClassAnalysis(dependencies.toArray(ClassDesc[]::new));
+        dependencies.clear();
+        if (hasUntraceableUsages(cm)) {
+            builder.setRebuildAllIfModified();
+        }
+    }
+
+    /**
+     * Returns whether the given class can be used by another class without leaving any trace in the bytecode.
+     * This is the case of constants, because the compiler copies their values in the classes that use them.
+     * This is also the case of annotations, because the compiler discards the ones on local variables
+     * and the ones with source retention.
+     *
+     * <p>Some rare usages are not covered: a class used only in code eliminated by the compiler,
+     * or only as an argument of a discarded annotation.</p>
+     *
+     * @param cm the class to check
+     * @return whether the usages of the given class cannot all be found by bytecode analysis
+     */
+    private static boolean hasUntraceableUsages(final ClassModel cm) {
+        if (cm.flags().has(AccessFlag.ANNOTATION)) {
+            return true;
+        }
+        for (FieldModel field : cm.fields()) {
+            if (!field.flags().has(AccessFlag.PRIVATE)
+                    && field.findAttribute(Attributes.constantValue()).isPresent()) {
+                return true;
+            }
+        }
+        return false;
     }
 }

@@ -62,6 +62,13 @@ final class DependencyGraphBuilder {
     private final Set<SourceFile> dependencyClassnames;
 
     /**
+     * Whether a modification of the {@linkplain #current} source file requires the recompilation of all files.
+     *
+     * @see CachedSourceInfo#rebuildAllIfModified
+     */
+    private boolean rebuildAllIfModified;
+
+    /**
      * Creates a dependency graph builder. The {@link SourceFile#getOutputClasses() output classes}
      * must have been collected by {@link OutputFileRecorder} before this constructor is invoked.
      *
@@ -100,6 +107,7 @@ final class DependencyGraphBuilder {
      */
     SourceFile[] dependencies(final SourceFile source) throws IOException {
         current = source;
+        rebuildAllIfModified = false;
         try {
             for (Path outputFile : source.getOutputFiles()) {
                 analyzer.analyze(outputFile);
@@ -109,6 +117,24 @@ final class DependencyGraphBuilder {
             current = null;
             dependencyClassnames.clear();
         }
+    }
+
+    /**
+     * Returns whether a modification of the source given in the last call to {@link #dependencies(SourceFile)}
+     * requires the recompilation of all files.
+     *
+     * @return whether the usages of the last source cannot all be found by bytecode analysis
+     */
+    boolean rebuildAllIfModified() {
+        return rebuildAllIfModified;
+    }
+
+    /**
+     * Declares that the usages of the {@linkplain #current} source cannot all be found by bytecode analysis.
+     * This is a callback invoked by {@link BytecodeAnalyzer}.
+     */
+    void setRebuildAllIfModified() {
+        rebuildAllIfModified = true;
     }
 
     /**

@@ -74,6 +74,13 @@ final class CachedSourceInfo {
     int[] dependencies;
 
     /**
+     * Whether a modification of this source requires the recompilation of all files.
+     * This is {@code true} if this source declares constants or annotations that other sources
+     * may use without leaving any trace in the bytecode.
+     */
+    boolean rebuildAllIfModified;
+
+    /**
      * Creates new information for the given source and target directories.
      * Other fields should be set by caller after construction.
      *
