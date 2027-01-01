@@ -982,9 +982,7 @@ public class ToolExecutor {
         String causeOfRebuild = null;
         try {
             final boolean success = compileSources(compiler, configuration, diagnostics, output);
-            if (success) {
-                causeOfRebuild = incrementalBuild.constantChanges();
-            }
+            causeOfRebuild = incrementalBuild.constantChanges(success);
             if (causeOfRebuild == null) {
                 return success;
             }

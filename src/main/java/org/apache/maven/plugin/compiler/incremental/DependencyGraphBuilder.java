@@ -22,7 +22,6 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.lang.constant.ClassDesc;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.security.DigestOutputStream;
 import java.security.MessageDigest;
@@ -45,7 +44,7 @@ import org.apache.maven.plugin.compiler.SourceFile;
  */
 final class DependencyGraphBuilder {
     /**
-     * The value of {@link #constantsHash()} for a source which declares no constant and no annotation type.
+     * The value of {@link #constantsHash()} for a source which declares no constant, no annotation type and no class with a parent.
      */
     static final byte[] NO_CONSTANTS = new byte[0];
 
@@ -83,7 +82,7 @@ final class DependencyGraphBuilder {
     private final SortedSet<String> declarations;
 
     /**
-     * Whether {@link #declarations} contains at least one constant or annotation type.
+     * Whether {@link #declarations} contains at least one constant, annotation type or class that may inherit constants.
      */
     private boolean hasConstants;
 
@@ -141,7 +140,8 @@ final class DependencyGraphBuilder {
     }
 
     /**
-     * Returns a hash of the constants and annotation types declared by the source given
+     * Returns a hash of the constants (including the parents from which they may be inherited)
+     * and annotation types declared by the source given
      * in the last call to {@link #dependencies(SourceFile)}. The usages of those elements
      * cannot all be found by bytecode analysis.
      *
@@ -160,9 +160,8 @@ final class DependencyGraphBuilder {
         }
         try (var out = new DataOutputStream(new DigestOutputStream(OutputStream.nullOutputStream(), digest))) {
             for (String declaration : declarations) {
-                final byte[] bytes = declaration.getBytes(StandardCharsets.UTF_8);
-                out.writeInt(bytes.length);
-                out.write(bytes);
+                out.writeInt(declaration.length());
+                out.writeChars(declaration); // Lossless, contrarily to UTF-8 which replaces unpaired surrogates.
             }
         }
         return digest.digest();
@@ -173,7 +172,7 @@ final class DependencyGraphBuilder {
      * This is a callback invoked by {@link BytecodeAnalyzer}.
      *
      * @param declaration description which changes if the usages need to be recompiled
-     * @param isConstant  {@code true} for a constant or an annotation type, {@code false} for another class
+     * @param isConstant  {@code true} for a constant, an annotation type or a class that may inherit constants
      */
     void addDeclaration(final String declaration, final boolean isConstant) {
         declarations.add(declaration);

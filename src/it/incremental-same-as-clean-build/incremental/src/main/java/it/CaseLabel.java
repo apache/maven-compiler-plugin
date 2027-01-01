@@ -25,6 +25,8 @@ public class CaseLabel {
                 return 1;
             case Derived.NEXT:
                 return 2;
+            case Child.INHERITED:
+                return 3;
             default:
                 return 0;
         }
