@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements.  See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership.  The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License.  You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied.  See the License for the
+specific language governing permissions and limitations
+under the License.
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>org.apache.maven.plugins.compiler.it</groupId>
+    <artifactId>incremental-same-as-clean-build</artifactId>
+    <version>1.0-SNAPSHOT</version>
+  </parent>
+  <artifactId>incremental</artifactId>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.codehaus.gmaven</groupId>
+        <artifactId>groovy-maven-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>edit</id>
+            <goals>
+              <goal>execute</goal>
+            </goals>
+            <phase>initialize</phase>
+            <configuration>
+              <source>def replace = { name, before, after -&gt;
+                  def f = new File( project.basedir, "src/main/java/it/${name}.java" )
+                  def time = f.lastModified()
+                  assert f.text.contains( before )
+                  f.write( f.text.replace( before, after ) )
+                  // Ensure that the modification times differ even on file systems with coarse granularity.
+                  f.setLastModified( Math.max( f.lastModified(), time + 2000 ) )
+                }
+                switch ( session.userProperties[ 'edit' ] ) {
+                  case null:
+                    break
+                  case 'method-body':
+                    replace( 'Constants', 'value * 2', 'value + value' )
+                    break
+                  case 'method-signature':
+                    replace( 'Constants', 'int twice(int', 'long twice(long' )
+                    break
+                  case 'constant':
+                    replace( 'Constants', 'CODE = 1', 'CODE = 5' )
+                    break
+                  case 'annotation':
+                    replace( 'Marker', 'default 1', 'default 2' )
+                    break
+                  default:
+                    assert false : 'Unknown edit'
+                }</source>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

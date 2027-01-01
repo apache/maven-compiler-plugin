@@ -18,15 +18,23 @@
  */
 package org.apache.maven.plugin.compiler.incremental;
 
+import java.io.DataOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.lang.constant.ClassDesc;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.security.DigestOutputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.SortedSet;
+import java.util.TreeSet;
 
 import org.apache.maven.plugin.compiler.SourceFile;
 
@@ -36,6 +44,11 @@ import org.apache.maven.plugin.compiler.SourceFile;
  * This is the converse of {@link DependencyGraphResolver}.
  */
 final class DependencyGraphBuilder {
+    /**
+     * The value of {@link #constantsHash()} for a source which declares no constant and no annotation type.
+     */
+    static final byte[] NO_CONSTANTS = new byte[0];
+
     /**
      * Mapping from classes to source files where each class is defined.
      * Values are either {@link SourceFile} or {@code SourceFile[]}.
@@ -62,11 +75,17 @@ final class DependencyGraphBuilder {
     private final Set<SourceFile> dependencyClassnames;
 
     /**
-     * Whether a modification of the {@linkplain #current} source file requires the recompilation of all files.
+     * Descriptions of the classes, constants and annotation types declared by the {@linkplain #current} source file.
+     * Sorted for making the hash code independent of the order in which the compiler wrote the classes.
      *
-     * @see CachedSourceInfo#rebuildAllIfModified
+     * @see #constantsHash()
      */
-    private boolean rebuildAllIfModified;
+    private final SortedSet<String> declarations;
+
+    /**
+     * Whether {@link #declarations} contains at least one constant or annotation type.
+     */
+    private boolean hasConstants;
 
     /**
      * Creates a dependency graph builder. The {@link SourceFile#getOutputClasses() output classes}
@@ -95,6 +114,7 @@ final class DependencyGraphBuilder {
             }
         }
         dependencyClassnames = new LinkedHashSet<>();
+        declarations = new TreeSet<>();
         analyzer = new BytecodeAnalyzer(this);
     }
 
@@ -107,7 +127,8 @@ final class DependencyGraphBuilder {
      */
     SourceFile[] dependencies(final SourceFile source) throws IOException {
         current = source;
-        rebuildAllIfModified = false;
+        hasConstants = false;
+        declarations.clear();
         try {
             for (Path outputFile : source.getOutputFiles()) {
                 analyzer.analyze(outputFile);
@@ -120,21 +141,43 @@ final class DependencyGraphBuilder {
     }
 
     /**
-     * Returns whether a modification of the source given in the last call to {@link #dependencies(SourceFile)}
-     * requires the recompilation of all files.
+     * Returns a hash of the constants and annotation types declared by the source given
+     * in the last call to {@link #dependencies(SourceFile)}. The usages of those elements
+     * cannot all be found by bytecode analysis.
      *
-     * @return whether the usages of the last source cannot all be found by bytecode analysis
+     * @return hash of the constants and annotation types, or {@link #NO_CONSTANTS} if none
+     * @throws IOException if an error occurred while computing the hash
      */
-    boolean rebuildAllIfModified() {
-        return rebuildAllIfModified;
+    byte[] constantsHash() throws IOException {
+        if (!hasConstants) {
+            return NO_CONSTANTS;
+        }
+        final MessageDigest digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+            throw new IOException(e); // Should never happen, because all Java platforms must support SHA-256.
+        }
+        try (var out = new DataOutputStream(new DigestOutputStream(OutputStream.nullOutputStream(), digest))) {
+            for (String declaration : declarations) {
+                final byte[] bytes = declaration.getBytes(StandardCharsets.UTF_8);
+                out.writeInt(bytes.length);
+                out.write(bytes);
+            }
+        }
+        return digest.digest();
     }
 
     /**
-     * Declares that the usages of the {@linkplain #current} source cannot all be found by bytecode analysis.
+     * Records the description of a class, constant or annotation type declared by the {@linkplain #current} source.
      * This is a callback invoked by {@link BytecodeAnalyzer}.
+     *
+     * @param declaration description which changes if the usages need to be recompiled
+     * @param isConstant  {@code true} for a constant or an annotation type, {@code false} for another class
      */
-    void setRebuildAllIfModified() {
-        rebuildAllIfModified = true;
+    void addDeclaration(final String declaration, final boolean isConstant) {
+        declarations.add(declaration);
+        hasConstants |= isConstant;
     }
 
     /**

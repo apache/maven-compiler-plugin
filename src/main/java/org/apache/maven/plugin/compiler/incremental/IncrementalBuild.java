@@ -33,6 +33,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -63,7 +64,7 @@ public final class IncrementalBuild {
      *
      * @see #writeCache()
      */
-    private static final long MAGIC_NUMBER = -8163803035240576917L;
+    private static final long MAGIC_NUMBER = -8163803035240576916L;
 
     /**
      * Flags in the binary output file telling whether the source and/or target directory changed.
@@ -125,6 +126,15 @@ public final class IncrementalBuild {
      * @see #markRebuildStarted()
      */
     private boolean incompleteRebuild;
+
+    /**
+     * The {@link CachedSourceInfo#constantsHash} values of the previous build for the files in {@link #sourceFiles}.
+     * New source files are absent from this map.
+     * This map is filled by {@link #inputFileTreeChanges()}.
+     *
+     * @see #constantChanges()
+     */
+    private final Map<Path, byte[]> previousConstants;
 
     /**
      * State of all dependencies during the previous build, in the order they were given to the compiler.
@@ -216,6 +226,7 @@ public final class IncrementalBuild {
         this.saveSourceList = saveSourceList;
         this.staleMillis = staleMillis;
         this.showCompilationChanges = showCompilationChanges;
+        previousConstants = new HashMap<>();
         previousDependencyStates = new ArrayList<>();
         dependencyStates = new ArrayList<>();
         rebuildOnAdd = strategies.contains(RebuildStrategy.REBUILD_ON_ADD);
@@ -279,7 +290,7 @@ public final class IncrementalBuild {
      *     <li>Last modification time of the source file, in milliseconds since January 1st.</li>
      *     <li>If {@link #OMITTED_OUTPUT_FILE} is unset, dependencies as an array of indexes
      *         to other {@link SourceFile} entries in the cache file,
-     *         followed by whether a modification of the source requires the recompilation of all files.</li>
+     *         followed by the length and the bytes of {@link CachedSourceInfo#constantsHash}.</li>
      *   </ul></li>
      * </ul>
      *
@@ -358,7 +369,9 @@ public final class IncrementalBuild {
                                 out.writeInt(dependency.indexInCacheFile);
                             }
                         }
-                        out.writeBoolean(graph.rebuildAllIfModified());
+                        final byte[] constantsHash = graph.constantsHash();
+                        out.writeByte(constantsHash.length);
+                        out.write(constantsHash);
                     }
                     previousParent = sourceFile.getParent();
                 }
@@ -465,7 +478,7 @@ public final class IncrementalBuild {
                         }
                         info.dependencies = dependencies;
                     }
-                    info.rebuildAllIfModified = in.readBoolean();
+                    info.constantsHash = in.readNBytes(in.readUnsignedByte());
                 }
                 if (previousBuild.put(srcFile, info) != null) {
                     throw new IOException("Duplicated source file declared in the cache: " + srcFile);
@@ -501,13 +514,13 @@ public final class IncrementalBuild {
         }
         boolean rebuild = false;
         boolean allChanged = true;
-        boolean untraceable = false; // Whether a modified source may be used without leaving a trace in the bytecode.
         final var added = new ArrayList<Path>();
         final var graph = new DependencyGraphResolver(previousBuild);
         for (final SourceFile source : sourceFiles) {
             final CachedSourceInfo previous = previousBuild.remove(source.file);
             if (previous != null) {
                 graph.associate(previous, source);
+                previousConstants.put(source.file, previous.constantsHash);
                 source.setPreviousOutputFiles(previous.outputClasses, previous.outputFiles);
                 if (source.lastModified - previous.lastModified <= staleMillis) {
                     /*
@@ -533,8 +546,6 @@ public final class IncrementalBuild {
                     return causeOfRebuild("at least one source file changed", false)
                             .toString();
                 }
-                untraceable |=
-                        previous.rebuildAllIfModified && source.lastModified - previous.lastModified > staleMillis;
             } else if (!source.ignoreModification) {
                 if (showCompilationChanges) {
                     added.add(source.file);
@@ -553,7 +564,7 @@ public final class IncrementalBuild {
             if (allChanged) {
                 return causeOfRebuild("all source files changed", false).toString();
             }
-            if (!(rebuild | untraceable)) {
+            if (!rebuild) {
                 return incompleteRebuild();
             }
         }
@@ -562,12 +573,13 @@ public final class IncrementalBuild {
          * If the output file extension is ".class", then many files may be deleted because
          * the output file may be accompanied by inner classes (e.g. {@code "Foo$0.class"}).
          */
+        boolean removedConstants = false;
         for (Map.Entry<Path, CachedSourceInfo> removed : previousBuild.entrySet()) {
             removed.getValue().deleteClassFiles(removed.getKey());
-            untraceable |= removed.getValue().rebuildAllIfModified;
+            removedConstants |= removed.getValue().constantsHash.length != 0;
         }
-        if (untraceable) {
-            return causeOfRebuild("a source file declaring constants or annotations changed", false)
+        if (removedConstants) {
+            return causeOfRebuild("a source file declaring constants or annotations was removed", false)
                     .toString();
         }
         if (!rebuildOnRemove) {
@@ -766,6 +778,46 @@ public final class IncrementalBuild {
      */
     public List<SourceFile> getModifiedSources() {
         return sourceFiles.stream().filter((s) -> s.isNewOrModified).toList();
+    }
+
+    /**
+     * Detects whether the constants or the annotation types declared by the recompiled sources have changed.
+     * The sources that use them cannot all be found by bytecode analysis, so everything needs to be rebuilt.
+     * This method should be invoked after the successful compilation of {@link #getModifiedSources()},
+     * because the value of a constant is known only after compilation, and before {@link #writeCache()}.
+     *
+     * @return {@code null} if the project does not need to be rebuilt, otherwise a message saying why to rebuild
+     * @throws IOException if an error occurred while reading a class file
+     */
+    public String constantChanges() throws IOException {
+        final List<SourceFile> modified = getModifiedSources();
+        final var graph = new DependencyGraphBuilder(modified);
+        for (SourceFile source : modified) {
+            final byte[] previous = previousConstants.get(source.file);
+            if (previous != null) {
+                byte[] current = DependencyGraphBuilder.NO_CONSTANTS;
+                if (!source.outputFilesNotExist()) {
+                    graph.dependencies(source);
+                    current = graph.constantsHash();
+                }
+                if (!Arrays.equals(previous, current)) {
+                    return causeOfRebuild("a source file declaring constants or annotations changed", false)
+                            .toString();
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Marks all source files as modified and returns them.
+     * This method should be invoked when {@link #constantChanges()} returned a non-null value.
+     *
+     * @return all source files
+     */
+    public List<SourceFile> markAllSources() {
+        sourceFiles.forEach((source) -> source.isNewOrModified = true);
+        return sourceFiles;
     }
 
     /**

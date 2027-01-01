@@ -28,6 +28,8 @@ import java.lang.classfile.constantpool.PoolEntry;
 import java.lang.classfile.constantpool.Utf8Entry;
 import java.lang.constant.ClassDesc;
 import java.lang.reflect.AccessFlag;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -107,7 +109,8 @@ final class BytecodeAnalyzer {
      * @throws IOException if an error occurred while reading bytes from the file
      */
     void analyze(final Path file) throws IOException {
-        final ClassModel cm = parser.parse(file);
+        final byte[] bytecode = Files.readAllBytes(file);
+        final ClassModel cm = parser.parse(bytecode);
         final ClassEntry tc = cm.thisClass();
         final ClassDesc symbol = tc.asSymbol();
         final String className = tc.asInternalName();
@@ -143,33 +146,62 @@ final class BytecodeAnalyzer {
         }
         builder.addClassAnalysis(dependencies.toArray(ClassDesc[]::new));
         dependencies.clear();
-        if (hasUntraceableUsages(cm)) {
-            builder.setRebuildAllIfModified();
-        }
+        addDeclarations(cm, className, bytecode);
     }
 
     /**
-     * Returns whether the given class can be used by another class without leaving any trace in the bytecode.
+     * Reports the declarations that another class can use without leaving any trace in the bytecode.
      * This is the case of constants, because the compiler copies their values in the classes that use them.
      * This is also the case of annotations, because the compiler discards the ones on local variables
      * and the ones with source retention.
+     *
+     * <p>The flags and the parents of the class are also reported, because they determine whether the constants
+     * are accessible and inherited. Method bodies are not reported, except in annotation types.
+     * Local, anonymous and synthetic classes are ignored because no other source can use them.</p>
      *
      * <p>Some rare usages are not covered: a class used only in code eliminated by the compiler,
      * or only as an argument of a discarded annotation.</p>
      *
      * @param cm the class to check
-     * @return whether the usages of the given class cannot all be found by bytecode analysis
+     * @param className value of {@code cm.thisClass().asInternalName()}
+     * @param bytecode the bytes from which the class has been parsed
      */
-    private static boolean hasUntraceableUsages(final ClassModel cm) {
-        if (cm.flags().has(AccessFlag.ANNOTATION)) {
-            return true;
+    private void addDeclarations(final ClassModel cm, final String className, final byte[] bytecode) {
+        if (cm.flags().has(AccessFlag.SYNTHETIC)
+                || cm.findAttribute(Attributes.enclosingMethod()).isPresent()) {
+            return;
         }
+        if (cm.flags().has(AccessFlag.ANNOTATION)) {
+            builder.addDeclaration(className + '\n' + new String(bytecode, StandardCharsets.ISO_8859_1), true);
+            return;
+        }
+        final var declaration =
+                new StringBuilder(className).append('\n').append(cm.flags().flagsMask());
+        // The `private`, `protected` and `static` flags of a nested class are only in this attribute.
+        cm.findAttribute(Attributes.innerClasses())
+                .ifPresent((attribute) -> attribute.classes().stream()
+                        .filter((info) -> className.equals(info.innerClass().asInternalName()))
+                        .forEach((info) -> declaration.append(' ').append(info.flagsMask())));
+        cm.superclass().ifPresent((parent) -> declaration.append('\n').append(parent.asInternalName()));
+        for (ClassEntry parent : cm.interfaces()) {
+            declaration.append('\n').append(parent.asInternalName());
+        }
+        builder.addDeclaration(declaration.toString(), false);
         for (FieldModel field : cm.fields()) {
-            if (!field.flags().has(AccessFlag.PRIVATE)
-                    && field.findAttribute(Attributes.constantValue()).isPresent()) {
-                return true;
+            if (!field.flags().has(AccessFlag.PRIVATE)) {
+                field.findAttribute(Attributes.constantValue())
+                        .ifPresent((attribute) -> builder.addDeclaration(
+                                className
+                                        + '\n'
+                                        + field.fieldName().stringValue()
+                                        + '\n'
+                                        + field.fieldType().stringValue()
+                                        + '\n'
+                                        + field.flags().flagsMask()
+                                        + '\n'
+                                        + attribute.constant().constantValue(),
+                                true));
             }
         }
-        return false;
     }
 }
