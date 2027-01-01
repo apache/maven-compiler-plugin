@@ -597,8 +597,9 @@ public abstract class AbstractCompilerMojo implements Mojo {
      * Changes are detected on a <i>best-effort</i> basis only.</p>
      *
      * <p><b>{@code dependencies}:</b>
-     * recompile all source files if at least one dependency (JAR file) changed since the last build.
-     * This check is based on the last modification times of JAR files.</p>
+     * recompile all source files if at least one dependency (JAR file or directory) changed since the last build.
+     * This check is based on the paths, sizes and last modification times of the dependencies.
+     * When compiling tests, the main classes are included in the dependencies.</p>
      *
      * <p><b>{@code sources}:</b>
      * recompile source files modified since the last build, or using a modified source file.

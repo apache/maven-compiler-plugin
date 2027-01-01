@@ -23,8 +23,9 @@ import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.lang.constant.ClassDesc;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
@@ -36,11 +37,12 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.stream.Stream;
 
+import org.apache.maven.api.PathType;
 import org.apache.maven.plugin.compiler.AbstractCompilerMojo;
 import org.apache.maven.plugin.compiler.Options;
 import org.apache.maven.plugin.compiler.SourceFile;
@@ -61,7 +63,7 @@ public final class IncrementalBuild {
      *
      * @see #writeCache()
      */
-    private static final long MAGIC_NUMBER = -8163803035240576919L;
+    private static final long MAGIC_NUMBER = -8163803035240576918L;
 
     /**
      * Flags in the binary output file telling whether the source and/or target directory changed.
@@ -116,17 +118,26 @@ public final class IncrementalBuild {
     private final List<SourceFile> sourceFiles;
 
     /**
-     * The build time in milliseconds since January 1st, 1970.
-     * This is used for detecting if a dependency changed since the previous build.
+     * Whether the previous build started a full rebuild which did not complete.
+     * In such case, some output files may be the result of that build while the cache describes an older build.
+     * This value is initialized by {@link #loadCache()}.
+     *
+     * @see #markRebuildStarted()
      */
-    private final long buildTime;
+    private boolean incompleteRebuild;
 
     /**
-     * Time of the previous build. This value is initialized by {@link #loadCache()}.
-     * If the cache cannot be loaded, then this field is conservatively set to the same value
-     * as {@link #buildTime}, but it shouldn't matter because a full build will be done anyway.
+     * State of all dependencies during the previous build, in the order they were given to the compiler.
+     * This list is filled by {@link #loadCache()}.
      */
-    private long previousBuildTime;
+    private final List<DependencyState> previousDependencyStates;
+
+    /**
+     * State of all dependencies before the current build, in the order they are given to the compiler.
+     * This list is filled by {@link #scanDependencies scanDependencies(…)}.
+     * It is empty if the {@link RebuildStrategy#DEPENDENCIES} strategy is not used.
+     */
+    private final List<DependencyState> dependencyStates;
 
     /**
      * The granularity in milliseconds to use for comparing modification times.
@@ -205,8 +216,8 @@ public final class IncrementalBuild {
         this.saveSourceList = saveSourceList;
         this.staleMillis = staleMillis;
         this.showCompilationChanges = showCompilationChanges;
-        buildTime = System.currentTimeMillis();
-        previousBuildTime = buildTime;
+        previousDependencyStates = new ArrayList<>();
+        dependencyStates = new ArrayList<>();
         rebuildOnAdd = strategies.contains(RebuildStrategy.REBUILD_ON_ADD);
         rebuildOnRemove = strategies.contains(RebuildStrategy.REBUILD_ON_REMOVE) || !BytecodeAnalyzer.isSupported();
         rebuildOnChange = strategies.contains(RebuildStrategy.REBUILD_ON_CHANGE);
@@ -254,8 +265,9 @@ public final class IncrementalBuild {
      *
      * <ul>
      *   <li>The magic number (will change when the format changes).</li>
-     *   <li>The build time in milliseconds since January 1st, 1970.</li>
+     *   <li>Whether a full rebuild started after the cache was written and did not complete.</li>
      *   <li>Hash code value of the {@link Options#options} list.</li>
+     *   <li>Number of dependencies, followed by the type, path and stamp of each {@link DependencyState}.</li>
      *   <li>Number of source files, or 0 if {@code sources} is {@code false}.</li>
      *   <li>If {@code sources} is {@code true}, then for each source file:<ul>
      *     <li>A bit mask as a combination of the bits enumerated in {@link #ALL_FLAGS}.</li>
@@ -287,8 +299,14 @@ public final class IncrementalBuild {
                 StandardOpenOption.CREATE,
                 StandardOpenOption.TRUNCATE_EXISTING)))) {
             out.writeLong(MAGIC_NUMBER);
-            out.writeLong(buildTime);
+            out.writeBoolean(false); // Modified by `markRebuildStarted()`.
             out.writeInt(optionsHash);
+            out.writeInt(dependencyStates.size());
+            for (DependencyState state : dependencyStates) {
+                out.writeUTF(state.type());
+                out.writeUTF(state.path());
+                out.writeLong(state.stamp());
+            }
             out.writeInt(saveSourceList ? sourceFiles.size() : 0);
             if (saveSourceList) {
                 Path srcDir = null;
@@ -347,6 +365,32 @@ public final class IncrementalBuild {
     }
 
     /**
+     * Records in the cache file, if it exists, that a full rebuild is starting.
+     * The mark is erased by {@link #writeCache()} if the compilation succeeds.
+     * Without this mark, if a compilation fails after a change of dependencies or options and that change is reverted,
+     * the next build would see no change and would keep the class files written by the failed compilation.
+     * The cache file is not deleted because its list of source files is needed for finding the removed sources.
+     *
+     * @throws IOException if an error occurred while writing the cache file
+     */
+    public void markRebuildStarted() throws IOException {
+        if (cacheFile != null && Files.exists(cacheFile)) {
+            try (FileChannel channel = FileChannel.open(cacheFile, StandardOpenOption.WRITE)) {
+                channel.write(ByteBuffer.wrap(new byte[] {1}), Long.BYTES); // Just after the magic number.
+            }
+        }
+    }
+
+    /**
+     * {@return a message saying why to rebuild if the previous rebuild did not complete, or {@code null} otherwise}
+     */
+    private String incompleteRebuild() {
+        return incompleteRebuild
+                ? causeOfRebuild("the previous rebuild did not complete", false).toString()
+                : null;
+    }
+
+    /**
      * Loads the list of source files and their modification times from the previous build.
      * The binary file format reads by this method is described in {@link #writeCache()}.
      * The keys are the source files. The returned map is modifiable.
@@ -365,8 +409,12 @@ public final class IncrementalBuild {
             if (in.readLong() != MAGIC_NUMBER) {
                 throw new IOException("Invalid cache file.");
             }
-            previousBuildTime = in.readLong();
+            incompleteRebuild = in.readBoolean();
             previousOptionsHash = in.readInt();
+            previousDependencyStates.clear();
+            for (int i = in.readInt(); --i >= 0; ) {
+                previousDependencyStates.add(new DependencyState(in.readUTF(), in.readUTF(), in.readLong()));
+            }
             final int count = in.readInt();
             previousBuild = new HashMap<>(count + count / 3); // TODO: use HashMap.newHashMap with JDK 19.
             Path srcDir = null;
@@ -500,7 +548,7 @@ public final class IncrementalBuild {
                 return causeOfRebuild("all source files changed", false).toString();
             }
             if (!rebuild) {
-                return null;
+                return incompleteRebuild();
             }
         }
         /*
@@ -512,7 +560,7 @@ public final class IncrementalBuild {
             removed.getValue().deleteClassFiles(removed.getKey());
         }
         if (!rebuildOnRemove) {
-            return null;
+            return incompleteRebuild();
         }
         /*
          * At this point, it has been decided that all source files will be recompiled.
@@ -531,20 +579,48 @@ public final class IncrementalBuild {
     }
 
     /**
-     * Returns whether at least one dependency file is more recent than the given build start time.
-     * This method should be invoked only after {@link #inputFileTreeChanges} returned {@code null}.
-     * Each given root can be either a regular file (typically a JAR file) or a directory.
+     * Collects the current state of all dependencies.
+     * This method should be invoked before the compilation, even if it is already known that everything will be rebuilt,
+     * because the state is saved by {@link #writeCache()} for comparison during the next build.
+     * Each path can be either a regular file (typically a JAR file) or a directory.
      * Directories are scanned recursively.
      *
-     * @param dependencies files or directories to scan
-     * @param fileExtensions extensions of the file to check (usually "jar" and "class")
-     * @return {@code null} if the project does not need to be rebuilt, otherwise a message saying why to rebuild
+     * @param dependencies files or directories to scan, in the order they are given to the compiler
+     * @param previousPhase output directory of the main classes if compiling the tests, or {@code null} if none
+     * @param fileExtensions extensions of the files to check (usually "jar" and "class")
      * @throws IOException if an error occurred while scanning the directories
+     *
+     * @see #dependencyChanges()
+     */
+    public void scanDependencies(
+            final Map<PathType, Collection<Path>> dependencies,
+            final Path previousPhase,
+            final Collection<String> fileExtensions)
+            throws IOException {
+        dependencyStates.clear();
+        if (previousPhase != null) {
+            dependencyStates.add(DependencyState.of("", previousPhase, fileExtensions));
+        }
+        for (Map.Entry<PathType, Collection<Path>> entry : dependencies.entrySet()) {
+            for (Path path : entry.getValue()) {
+                dependencyStates.add(DependencyState.of(entry.getKey().id(), path, fileExtensions));
+            }
+        }
+    }
+
+    /**
+     * Returns whether at least one dependency has been added, removed, moved or modified since the previous build.
+     * Comparing the modification times with the time of the previous build would not be sufficient,
+     * because a dependency can be replaced by a version which was already present in the local repository.
+     * This method should be invoked only after {@link #inputFileTreeChanges} returned {@code null}
+     * and after {@link #scanDependencies scanDependencies(…)}.
+     *
+     * @return {@code null} if the project does not need to be rebuilt, otherwise a message saying why to rebuild
+     * @throws IOException if an error occurred while loading the cache file
      *
      * @see RebuildStrategy#DEPENDENCIES
      */
-    public String dependencyChanges(Iterable<Collection<Path>> dependencies, Collection<String> fileExtensions)
-            throws IOException {
+    public String dependencyChanges() throws IOException {
         if (!cacheLoaded) {
             try {
                 loadCache();
@@ -552,37 +628,24 @@ public final class IncrementalBuild {
                 return causeOfRebuild(e);
             }
         }
-        final FileTime changeTime = FileTime.fromMillis(previousBuildTime);
-        final var updated = new ArrayList<Path>();
-        for (Collection<Path> roots : dependencies) {
-            for (Path root : roots) {
-                try (Stream<Path> files = Files.walk(root)) {
-                    files.filter((f) -> {
-                                String name = f.getFileName().toString();
-                                int s = name.lastIndexOf('.');
-                                if (s < 0 || !fileExtensions.contains(name.substring(s + 1))) {
-                                    return false;
-                                }
-                                try {
-                                    return Files.isRegularFile(f)
-                                            && Files.getLastModifiedTime(f).compareTo(changeTime) >= 0;
-                                } catch (IOException e) {
-                                    throw new UncheckedIOException(e);
-                                }
-                            })
-                            .forEach(updated::add);
-                } catch (UncheckedIOException e) {
-                    throw e.getCause();
-                }
-            }
-        }
-        if (updated.isEmpty()) {
-            return null;
+        if (dependencyStates.equals(previousDependencyStates)) {
+            return incompleteRebuild();
         }
         StringBuilder causeOfRebuild = causeOfRebuild("some dependencies changed", showCompilationChanges);
         if (showCompilationChanges) {
-            for (Path file : updated) {
-                causeOfRebuild.append(System.lineSeparator()).append("    ").append(file);
+            final var previous = new LinkedHashMap<String, DependencyState>();
+            previousDependencyStates.forEach((state) -> previous.put(state.path(), state));
+            for (DependencyState state : dependencyStates) {
+                final DependencyState old = previous.remove(state.path());
+                if (!state.equals(old)) {
+                    causeOfRebuild
+                            .append(System.lineSeparator())
+                            .append(old == null ? "  + " : "    ")
+                            .append(state.path());
+                }
+            }
+            for (String removed : previous.keySet()) {
+                causeOfRebuild.append(System.lineSeparator()).append("  - ").append(removed);
             }
         }
         return causeOfRebuild.toString();
@@ -606,7 +669,7 @@ public final class IncrementalBuild {
             }
         }
         if (optionsHash == previousOptionsHash) {
-            return null;
+            return incompleteRebuild();
         }
         return causeOfRebuild("of changes in compiler options", false).toString();
     }

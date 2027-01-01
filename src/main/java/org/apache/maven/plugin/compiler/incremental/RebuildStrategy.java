@@ -38,8 +38,9 @@ public enum RebuildStrategy {
     OPTIONS(Set.of(), true),
 
     /**
-     * Recompile all source files if at least one dependency (JAR file) changed since the last build.
-     * This check is based on the last modification times of JAR files.
+     * Recompile all source files if at least one dependency (JAR file or directory) changed since the last build.
+     * This check is based on the paths, sizes and last modification times of the dependencies.
+     * When compiling tests, the main classes are included in the dependencies.
      *
      * <p><b>Implementation note:</b>
      * the checks use information about the previous build saved in {@code target/…/*.cache} files.
