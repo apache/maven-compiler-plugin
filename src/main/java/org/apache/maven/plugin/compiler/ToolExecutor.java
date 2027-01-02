@@ -753,16 +753,37 @@ public class ToolExecutor {
          * without {@code module-info}. Sub-classes need to override this method if the project is modular.
          *
          * @param roots map of module names to source paths
+         * @param output the output directory of the compilation unit, which may not exist yet
          * @throws IOException if an error occurred while setting locations
          */
-        protected void configureSourcePaths(final Map<String, Set<Path>> roots) throws IOException {
+        protected void configureSourcePaths(final Map<String, Set<Path>> roots, final Path output) throws IOException {
             fileManager.setLocationFromPaths(StandardLocation.SOURCE_PATH, merge(roots.values()));
 
             // For multi-release builds, add previous version's output to class-path.
             if (latestOutputDirectory != null) {
                 Deque<Path> paths = prependDependency(JavaPathType.CLASSES, latestOutputDirectory);
+                /*
+                 * In a partial build, the classes which are not recompiled are in the output directory of this unit.
+                 * They must be before the previous output, which may contain other versions of the same classes.
+                 * This is needed even if there is a module declaration, because it may be only in the base version.
+                 */
+                if (isPartialBuild && Files.isDirectory(output)) {
+                    paths = prependDependency(JavaPathType.CLASSES, output);
+                }
                 fileManager.setLocationFromPaths(StandardLocation.CLASS_PATH, paths);
             }
+        }
+
+        /**
+         * {@return the output directory for a compilation unit}
+         * This method does not create the directory.
+         *
+         * @param unit the compilation unit
+         */
+        final Path getOutputDirectory(final SourcesForRelease unit) {
+            return isVersioned
+                    ? directoryHierarchy.outputDirectoryForReleases(outputDirectory, unit.release)
+                    : outputDirectory;
         }
 
         /**
@@ -772,10 +793,9 @@ public class ToolExecutor {
          * @throws IOException if an error occurred while creating directories or setting locations
          */
         final void setupOutputDirectory(final SourcesForRelease unit) throws IOException {
-            Path outputForRelease = outputDirectory;
+            final Path outputForRelease = getOutputDirectory(unit);
             if (isVersioned) {
-                outputForRelease = Files.createDirectories(
-                        directoryHierarchy.outputDirectoryForReleases(outputForRelease, unit.release));
+                Files.createDirectories(outputForRelease);
             }
             fileManager.setLocationFromPaths(StandardLocation.CLASS_OUTPUT, Set.of(outputForRelease));
             // Records that a compilation unit completed, updating the baseline for the next phase.
@@ -856,10 +876,11 @@ public class ToolExecutor {
          * </ol>
          *
          * @param roots map of module names to source paths
+         * @param output ignored, because the compiler searches in the output directory of modules by itself
          * @throws IOException if an error occurred while setting locations
          */
         @Override
-        protected void configureSourcePaths(final Map<String, Set<Path>> roots) throws IOException {
+        protected void configureSourcePaths(final Map<String, Set<Path>> roots, final Path output) throws IOException {
             for (var entry : roots.entrySet()) {
                 final String moduleName = entry.getKey();
                 final Set<Path> sourcePaths = entry.getValue();
@@ -1086,7 +1107,7 @@ public class ToolExecutor {
             // Compile each release version in order (base version first for multi-release projects).
             for (final SourcesForRelease unit : units) {
                 configuration.setRelease(unit.getReleaseString());
-                pathManager.configureSourcePaths(unit.roots);
+                pathManager.configureSourcePaths(unit.roots, pathManager.getOutputDirectory(unit));
 
                 // Snapshot dependencies for debug file
                 copyDependencyValues();
