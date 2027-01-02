@@ -189,6 +189,12 @@ public class ToolExecutor {
     private boolean isPartialBuild;
 
     /**
+     * Whether a compilation error causes the build to fail. If {@code false}, the class files
+     * which were written before the error are kept because the build will continue with them.
+     */
+    private final boolean failOnError;
+
+    /**
      * Where to send the compilation warning (never {@code null}). If a null value was specified
      * to the constructor, then this listener sends the warnings to the Maven {@linkplain #logger}.
      */
@@ -235,6 +241,7 @@ public class ToolExecutor {
         }
         this.listener = listener;
         encoding = mojo.charset();
+        failOnError = mojo.failOnError;
         incrementalBuildConfig = mojo.rebuildStrategyConfiguration();
         outputDirectory = Files.createDirectories(mojo.getOutputDirectory());
         sourceDirectories = mojo.getSourceDirectories(outputDirectory);
@@ -1011,6 +1018,8 @@ public class ToolExecutor {
         if (success && incrementalBuild != null) {
             incrementalBuild.writeCache();
             incrementalBuild = null;
+        } else if (failOnError && IncrementalBuild.needOutputFileRecorder(incrementalBuild)) {
+            incrementalBuild.deleteOutputFilesOfFailure(sourceFiles, isPartialBuild);
         }
         return success;
     }
@@ -1020,6 +1029,7 @@ public class ToolExecutor {
      * The second compilation is needed if the value of a constant changed, because the bytecode of the classes
      * that use a constant contains a copy of its value without reference to the class declaring that constant.
      * It is also needed if a class was removed and the classes that use it are unknown.
+     * Finally, it is needed if a class was added and may hide another class used by the other source files.
      * The messages of the first compilation are reported only if there is no second compilation.
      *
      * @param compiler the compiler
@@ -1040,6 +1050,9 @@ public class ToolExecutor {
             causeOfRebuild = incrementalBuild.constantChanges(success);
             if (causeOfRebuild == null) {
                 causeOfRebuild = incrementalBuild.removedClasses();
+            }
+            if (causeOfRebuild == null) {
+                causeOfRebuild = incrementalBuild.addedClasses();
             }
             if (causeOfRebuild == null) {
                 return success;
