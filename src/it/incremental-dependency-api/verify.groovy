@@ -72,3 +72,9 @@ assert downstream[4].contains( rebuild )
 def content = new File( basedir, 'build.log' ).text
 assert content.contains( 'COMPILATION ERROR' )
 assert content =~ /downstream[\/\\]src[\/\\]main[\/\\]java[\/\\]down[\/\\]User\.java/
+
+// An automatically started compiler plugin can execute code from a different dependency.
+def consumer = of( 'consumer/main' )
+assert consumer[0].contains( 'Observer saw 10' )
+assert consumer[1].contains( 'Observer saw 11' )
+assert consumer[2].contains( nothing )
