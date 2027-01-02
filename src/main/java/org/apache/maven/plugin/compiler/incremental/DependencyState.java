@@ -36,6 +36,19 @@ import java.util.Collection;
  */
 record DependencyState(String type, String path, long stamp, String api) {
     /**
+     * Returns whether the compiler may discover and execute a service from this directory.
+     * Such a service can call methods in any other dependency of the same compilation.
+     */
+    static boolean hasCompilerService(final Path root) {
+        if (!Files.isDirectory(root)) {
+            return false;
+        }
+        final Path services = root.resolve("META-INF").resolve("services");
+        return Files.exists(services.resolve("javax.annotation.processing.Processor"))
+                || Files.exists(services.resolve("com.sun.source.util.Plugin"));
+    }
+
+    /**
      * Returns this state with the given fingerprint.
      *
      * @param value fingerprint of the API, or an empty string if none

@@ -101,13 +101,6 @@ final class ApiFingerprint {
     private static final byte DECLARATIONS = 0, ALL_BYTES = 1;
 
     /**
-     * Services that the compiler may find on the class path and execute without any option.
-     * The result of the compilation then depends on the method bodies of the dependency.
-     */
-    private static final List<String> EXECUTED_SERVICES =
-            List.of("javax.annotation.processing.Processor", "com.sun.source.util.Plugin");
-
-    /**
      * Thrown when a class file contains an element that this class does not know how to encode.
      */
     @SuppressWarnings("serial")
@@ -126,18 +119,12 @@ final class ApiFingerprint {
      * @param directory the directory of class files
      * @param fileExtensions extensions of the files to check (usually "jar" and "class")
      * @return the fingerprint, or an empty string if a class file cannot be parsed
-     *         or if the directory contains code which may be executed by the compiler
      * @throws IOException if an error occurred while reading the files
      */
     static String of(final Path directory, final Collection<String> fileExtensions) throws IOException {
         // Sorted because the iteration order of files in a directory is unspecified.
         final Map<String, byte[]> entries = new TreeMap<>();
         final Path root = directory.toRealPath(); // Because `walkFileTree` does not follow symbolic links.
-        for (String service : EXECUTED_SERVICES) {
-            if (Files.exists(root.resolve("META-INF").resolve("services").resolve(service))) {
-                return "";
-            }
-        }
         try {
             Files.walkFileTree(root, new SimpleFileVisitor<>() {
                 @Override

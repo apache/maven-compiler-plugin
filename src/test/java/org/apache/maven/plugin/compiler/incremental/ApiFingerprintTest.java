@@ -46,6 +46,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
@@ -336,14 +337,14 @@ class ApiFingerprintTest {
     }
 
     @Test
-    void executedServicesHaveNoFingerprint() throws Exception {
+    void detectCompilerServices() throws Exception {
         for (String service : List.of("javax.annotation.processing.Processor", "com.sun.source.util.Plugin")) {
             final Path classes = compile("public class A {}");
             final Path services = Files.createDirectories(classes.resolve("META-INF/services"));
             Files.writeString(services.resolve("java.lang.Runnable"), "A");
-            assertNotEquals("", of(classes));
+            assertFalse(DependencyState.hasCompilerService(classes));
             Files.writeString(services.resolve(service), "A");
-            assertEquals("", of(classes));
+            assertTrue(DependencyState.hasCompilerService(classes));
         }
     }
 

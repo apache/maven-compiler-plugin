@@ -713,7 +713,13 @@ public final class IncrementalBuild {
             throws IOException {
         dependencyStates.clear();
         final var previous = new HashMap<List<String>, DependencyState>();
-        if (compareApi && cacheFile != null) {
+        // Check all directories before reusing fingerprints, even if the provider itself did not change.
+        final boolean useApi = compareApi
+                && (previousPhase == null || !DependencyState.hasCompilerService(previousPhase))
+                && dependencies.values().stream()
+                        .flatMap(Collection::stream)
+                        .noneMatch(DependencyState::hasCompilerService);
+        if (useApi && cacheFile != null) {
             try (DataInputStream in = new DataInputStream(
                     new BufferedInputStream(Files.newInputStream(cacheFile, StandardOpenOption.READ)))) {
                 readHeader(in);
@@ -727,7 +733,7 @@ public final class IncrementalBuild {
         if (previousPhase != null) {
             final var state = DependencyState.of("", previousPhase, fileExtensions);
             dependencyStates.add(
-                    compareApi ? withApi(state, previousPhase, fileExtensions, previous, fingerprints) : state);
+                    useApi ? withApi(state, previousPhase, fileExtensions, previous, fingerprints) : state);
         }
         for (Map.Entry<PathType, Collection<Path>> entry : dependencies.entrySet()) {
             final PathType type = entry.getKey();
@@ -736,7 +742,7 @@ public final class IncrementalBuild {
             for (Path path : entry.getValue()) {
                 final var state = DependencyState.of(type.id(), path, fileExtensions);
                 dependencyStates.add(
-                        compareApi && !isProcessorPath
+                        useApi && !isProcessorPath
                                 ? withApi(state, path, fileExtensions, previous, fingerprints)
                                 : state);
             }
