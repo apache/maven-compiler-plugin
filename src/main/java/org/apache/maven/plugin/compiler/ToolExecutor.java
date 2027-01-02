@@ -995,6 +995,9 @@ public class ToolExecutor {
         if (noSourcesToCompile()) {
             return true;
         }
+        if (incrementalBuild != null) {
+            incrementalBuild.deletePreviousOutputFiles(sourceFiles);
+        }
         final boolean success;
         if (isPartialBuild && IncrementalBuild.needOutputFileRecorder(incrementalBuild)) {
             success = compileModifiedSources(compiler, configuration, otherOutput);
@@ -1017,6 +1020,7 @@ public class ToolExecutor {
      * Compiles the modified source files, then compiles all source files if it appears to be necessary.
      * The second compilation is needed if the value of a constant changed, because the bytecode of the classes
      * that use a constant contains a copy of its value without reference to the class declaring that constant.
+     * It is also needed if a class was removed and the classes that use it are unknown.
      * The messages of the first compilation are reported only if there is no second compilation.
      *
      * @param compiler the compiler
@@ -1035,6 +1039,9 @@ public class ToolExecutor {
         try {
             final boolean success = compileSources(compiler, configuration, diagnostics, output);
             causeOfRebuild = incrementalBuild.constantChanges(success);
+            if (causeOfRebuild == null) {
+                causeOfRebuild = incrementalBuild.removedClasses();
+            }
             if (causeOfRebuild == null) {
                 return success;
             }

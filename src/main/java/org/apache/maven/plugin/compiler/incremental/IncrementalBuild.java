@@ -44,6 +44,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Pattern;
 
 import org.apache.maven.api.JavaPathType;
 import org.apache.maven.api.PathType;
@@ -144,13 +145,19 @@ public final class IncrementalBuild {
     private boolean incompleteRebuild;
 
     /**
-     * The {@link CachedSourceInfo#constantsHash} values of the previous build for the files in {@link #sourceFiles}.
+     * Pattern for the file names of anonymous and local classes, which cannot be used by other source files.
+     */
+    private static final Pattern LOCAL_CLASS = Pattern.compile("\\$\\d");
+
+    /**
+     * Information of the previous build about the files in {@link #sourceFiles}.
      * New source files are absent from this map.
      * This map is filled by {@link #inputFileTreeChanges()}.
      *
+     * @see #deletePreviousOutputFiles(Collection)
      * @see #constantChanges(boolean)
      */
-    private final Map<Path, byte[]> previousConstants;
+    private final Map<Path, CachedSourceInfo> previousSources;
 
     /**
      * State of all dependencies during the previous build, in the order they were given to the compiler.
@@ -248,7 +255,7 @@ public final class IncrementalBuild {
         this.saveSourceList = saveSourceList;
         this.staleMillis = staleMillis;
         this.showCompilationChanges = showCompilationChanges;
-        previousConstants = new HashMap<>();
+        previousSources = new HashMap<>();
         previousDependencyStates = new ArrayList<>();
         dependencyStates = new ArrayList<>();
         dependenciesWithSameApi = new ArrayList<>();
@@ -596,6 +603,7 @@ public final class IncrementalBuild {
             return causeOfRebuild(e);
         }
         boolean rebuild = false;
+        boolean anyChanged = false;
         boolean allChanged = true;
         final var added = new ArrayList<Path>();
         final var graph = new DependencyGraphResolver(previousBuild);
@@ -603,8 +611,10 @@ public final class IncrementalBuild {
             final CachedSourceInfo previous = previousBuild.remove(source.file);
             if (previous != null) {
                 graph.associate(previous, source);
-                previousConstants.put(source.file, previous.constantsHash);
+                previousSources.put(source.file, previous);
                 source.setPreviousOutputFiles(previous.outputClasses, previous.outputFiles);
+                source.isOutputMissing = !previous.outputless
+                        && previous.getOutputFiles(source.file).stream().anyMatch(Files::notExists);
                 if (source.lastModified - previous.lastModified <= staleMillis) {
                     /*
                      * Source file has not been modified. But we still need to check if the output file exists.
@@ -625,9 +635,8 @@ public final class IncrementalBuild {
                     if (exists) {
                         continue; // Source file has not been modified and output file exists.
                     }
-                } else if (rebuildOnChange) {
-                    return causeOfRebuild("at least one source file changed", false)
-                            .toString();
+                } else {
+                    anyChanged = true;
                 }
             } else if (!source.ignoreModification) {
                 if (showCompilationChanges) {
@@ -647,7 +656,7 @@ public final class IncrementalBuild {
             if (allChanged) {
                 return causeOfRebuild("all source files changed", false).toString();
             }
-            if (!rebuild) {
+            if (!rebuild && !(rebuildOnChange && anyChanged)) {
                 return incompleteRebuild();
             }
         }
@@ -660,6 +669,9 @@ public final class IncrementalBuild {
         for (Map.Entry<Path, CachedSourceInfo> removed : previousBuild.entrySet()) {
             removed.getValue().deleteClassFiles(removed.getKey());
             removedConstants |= removed.getValue().constantsHash.length != 0;
+        }
+        if (rebuildOnChange && anyChanged) {
+            return causeOfRebuild("at least one source file changed", false).toString();
         }
         if (removedConstants) {
             return causeOfRebuild("a source file declaring constants or annotations was removed", false)
@@ -982,8 +994,9 @@ public final class IncrementalBuild {
         final List<SourceFile> modified = getModifiedSources();
         final var graph = new DependencyGraphBuilder(modified);
         for (SourceFile source : modified) {
-            final byte[] previous = previousConstants.get(source.file);
-            if (previous != null) {
+            final CachedSourceInfo info = previousSources.get(source.file);
+            if (info != null) {
+                final byte[] previous = info.constantsHash;
                 byte[] current = DependencyGraphBuilder.NO_CONSTANTS;
                 if (success && !source.outputFilesNotExist()) {
                     graph.dependencies(source);
@@ -992,6 +1005,54 @@ public final class IncrementalBuild {
                 if (!Arrays.equals(previous, current)) {
                     return causeOfRebuild("a source file declaring constants or annotations changed", false)
                             .toString();
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Deletes the files generated by the previous build from the given source files.
+     * This method should be invoked before the compilation of these files. Otherwise, if a source file does not declare
+     * a class anymore, the old class file would stay in the output directory and the compiler could still use it.
+     * This method does nothing for the source files which are not in the cache.
+     *
+     * @param sources the source files which will be compiled
+     * @throws IOException if an error occurred while deleting a file
+     */
+    public void deletePreviousOutputFiles(final Collection<SourceFile> sources) throws IOException {
+        for (SourceFile source : sources) {
+            final CachedSourceInfo previous = previousSources.get(source.file);
+            if (previous != null) {
+                previous.deleteClassFiles(source.file);
+            }
+        }
+    }
+
+    /**
+     * Checks whether a class which may be used by other source files has not been generated again.
+     * This check is needed only if the users of that class are unknown because the bytecode cannot be analyzed.
+     * Otherwise, the users have been compiled together with the source file which declared the class.
+     * This method should be invoked after the compilation of {@link #getModifiedSources()}, which must have been
+     * preceded by a call to {@link #deletePreviousOutputFiles(Collection)}. It should be invoked even if the
+     * compilation failed, because the error may be in an old class file which uses the missing class.
+     *
+     * @return {@code null} if the project does not need to be rebuilt, otherwise a message saying why to rebuild
+     */
+    public String removedClasses() {
+        if (!BytecodeAnalyzer.isSupported()) {
+            for (SourceFile source : getModifiedSources()) {
+                final CachedSourceInfo previous = previousSources.get(source.file);
+                if (previous != null && !previous.outputless) {
+                    for (Path output : previous.getOutputFiles(source.file)) {
+                        if (Files.notExists(output)
+                                && !LOCAL_CLASS
+                                        .matcher(output.getFileName().toString())
+                                        .find()) {
+                            return causeOfRebuild("a class of a modified source file was not generated again", false)
+                                    .toString();
+                        }
+                    }
                 }
             }
         }

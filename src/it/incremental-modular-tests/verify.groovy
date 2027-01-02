@@ -25,6 +25,5 @@ assert content.count( 'Compiling 3 modified source files.' ) == 2
 assert content.count( 'Recompiling all files because' ) == 2
 // The main classes and the tests in the two builds without change, then the main classes in the last two builds.
 assert content.count( 'Nothing to compile - all classes are up to date.' ) == 6
-// The layout is the one of Maven 3, without module name.
-assert new File( basedir, 'target/test-classes/it/Helper.class' ).exists()
+// The layout is the one of Maven 3, without module name. See also the script in `pom.xml`.
 assert !new File( basedir, 'target/test-classes/it/it' ).exists()
