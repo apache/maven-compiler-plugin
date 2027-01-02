@@ -28,6 +28,7 @@ import java.io.InputStream;
 import java.lang.module.ModuleDescriptor;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeMap;
@@ -375,6 +376,8 @@ public class CompilerMojo extends AbstractCompilerMojo {
 
     /**
      * Adds the compilation outputs of previous Java releases to the class-path of module-path.
+     * In an incremental build, the outputs of the current release and of higher releases may already exist.
+     * They are not added, for compiling against the same classes as in a clean build.
      * This method should be invoked only when compiling a multi-release <abbr>JAR</abbr> in the
      * old deprecated way.
      *
@@ -438,8 +441,15 @@ public class CompilerMojo extends AbstractCompilerMojo {
                 type = JavaPathType.patchModule(moduleName);
                 directoryLevelToRemove = ModuleDirectoryRemover.create(executor.outputDirectory, moduleName);
             }
-            if (!paths.isEmpty()) {
-                executor.dependencies(type).addAll(paths.descendingMap().values());
+            final var previousReleases = new ArrayDeque<Path>();
+            for (Path path : paths.values()) {
+                if (path.equals(executor.outputDirectory)) {
+                    break;
+                }
+                previousReleases.addFirst(path);
+            }
+            if (!previousReleases.isEmpty()) {
+                executor.dependencies(type).addAll(previousReleases);
             }
         }
         return moduleName;

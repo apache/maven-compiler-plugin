@@ -117,16 +117,24 @@ final class ApiFingerprint {
      * Other files having one of the given extensions are identified by their size and modification time.
      *
      * @param directory the directory of class files
+     * @param ignored sub-directory to ignore, or {@code null} if none
      * @param fileExtensions extensions of the files to check (usually "jar" and "class")
      * @return the fingerprint, or an empty string if a class file cannot be parsed
      * @throws IOException if an error occurred while reading the files
      */
-    static String of(final Path directory, final Collection<String> fileExtensions) throws IOException {
+    static String of(final Path directory, final Path ignored, final Collection<String> fileExtensions)
+            throws IOException {
         // Sorted because the iteration order of files in a directory is unspecified.
         final Map<String, byte[]> entries = new TreeMap<>();
         final Path root = directory.toRealPath(); // Because `walkFileTree` does not follow symbolic links.
+        final Path skip = (ignored == null) ? null : root.resolve(directory.relativize(ignored));
         try {
             Files.walkFileTree(root, new SimpleFileVisitor<>() {
+                @Override
+                public FileVisitResult preVisitDirectory(Path path, BasicFileAttributes attributes) {
+                    return path.equals(skip) ? FileVisitResult.SKIP_SUBTREE : FileVisitResult.CONTINUE;
+                }
+
                 @Override
                 public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
                     final String filename = file.getFileName().toString();
