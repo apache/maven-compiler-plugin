@@ -32,8 +32,33 @@ import java.util.Collection;
  * @param type  identifier of the path type (class-path, module-path, <i>etc.</i>)
  * @param path  path to the JAR file or directory
  * @param stamp value computed from the size and modification time of the file, or of all files in the directory
+ * @param api fingerprint of the API of the classes in the directory, or an empty string if not computed
  */
-record DependencyState(String type, String path, long stamp) {
+record DependencyState(String type, String path, long stamp, String api) {
+    /**
+     * Returns this state with the given fingerprint.
+     *
+     * @param value fingerprint of the API, or an empty string if none
+     * @return the state with the given fingerprint
+     */
+    DependencyState withApi(final String value) {
+        return new DependencyState(type, path, stamp, value);
+    }
+
+    /**
+     * Returns whether the compilation of classes using this dependency would produce the same result
+     * as with the given previous state. This is the case if the files did not change,
+     * or if they changed but their API did not.
+     *
+     * @param previous the state of the dependency during the previous build
+     * @return whether there is no need to recompile because of this dependency
+     */
+    boolean isCompatibleWith(final DependencyState previous) {
+        return type.equals(previous.type)
+                && path.equals(previous.path)
+                && (stamp == previous.stamp || (!api.isEmpty() && api.equals(previous.api)));
+    }
+
     /**
      * Computes the current state of the given dependency.
      * A dependency which does not exist is accepted, because the compiler ignores it.
@@ -61,7 +86,7 @@ record DependencyState(String type, String path, long stamp) {
         } else {
             stamp[0] = stamp(root, "", fileExtensions);
         }
-        return new DependencyState(type, root.toString(), stamp[0]);
+        return new DependencyState(type, root.toString(), stamp[0], "");
     }
 
     /**

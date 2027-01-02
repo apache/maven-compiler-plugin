@@ -42,6 +42,10 @@ public enum RebuildStrategy {
      * This check is based on the paths, sizes and last modification times of the dependencies.
      * When compiling tests, the main classes are included in the dependencies.
      *
+     * <p>On Java 24 or later, a change in a directory of class files is ignored if the API of those classes
+     * did not change, for example when only method bodies or private members changed. This comparison is not
+     * done if an annotation processor or a compiler plugin may be present. JAR files are not compared that way.</p>
+     *
      * <p><b>Implementation note:</b>
      * the checks use information about the previous build saved in {@code target/…/*.cache} files.
      * Deleting those files cause a recompilation of all sources.</p>

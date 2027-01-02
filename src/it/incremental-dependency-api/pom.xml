@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements.  See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership.  The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License.  You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied.  See the License for the
+specific language governing permissions and limitations
+under the License.
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>org.apache.maven.plugins.compiler.it</groupId>
+  <artifactId>incremental-dependency-api</artifactId>
+  <version>1.0-SNAPSHOT</version>
+  <packaging>pom</packaging>
+  <description>Tests that a change in the output directory of a dependency causes a recompilation
+    only if the API of the classes in that directory changed.</description>
+  <modules>
+    <module>upstream</module>
+    <module>downstream</module>
+    <module>forked</module>
+    <module>doclint</module>
+  </modules>
+  <build>
+    <pluginManagement>
+      <plugins>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-compiler-plugin</artifactId>
+          <version>@project.version@</version>
+        </plugin>
+      </plugins>
+    </pluginManagement>
+    <plugins>
+      <plugin>
+        <!--
+          Called between two compilations, on the parent project only. Each call applies the next
+          change to a source file: a method body, then a constant, then a method signature.
+        -->
+        <groupId>org.codehaus.gmaven</groupId>
+        <artifactId>groovy-maven-plugin</artifactId>
+        <version>2.1.1</version>
+        <inherited>false</inherited>
+        <configuration>
+          <source>// Ensure that the modification times differ even on file systems with coarse granularity.
+            Thread.sleep( 2000 )
+            def f = new File( project.basedir, 'upstream/src/main/java/up/Api.java' )
+            def text = f.text
+            if ( text.contains( 'return x;' ) ) {
+                text = text.replace( 'return x;', 'int y = x; return y;' )
+            } else if ( text.contains( 'VERSION = 1' ) ) {
+                text = text.replace( 'VERSION = 1', 'VERSION = 2' )
+            } else {
+                text = text.replace( 'int f(int x)', 'long f(int x)' )
+            }
+            f.write( text )</source>
+        </configuration>
+        <dependencies>
+          <dependency>
+            <groupId>org.codehaus.groovy</groupId>
+            <artifactId>groovy-all</artifactId>
+            <version>2.4.21</version>
+          </dependency>
+        </dependencies>
+      </plugin>
+    </plugins>
+  </build>
+</project>
