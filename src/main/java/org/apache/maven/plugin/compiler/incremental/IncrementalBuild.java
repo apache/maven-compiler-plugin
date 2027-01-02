@@ -48,6 +48,7 @@ import java.util.Objects;
 import org.apache.maven.api.JavaPathType;
 import org.apache.maven.api.PathType;
 import org.apache.maven.plugin.compiler.AbstractCompilerMojo;
+import org.apache.maven.plugin.compiler.DirectoryHierarchy;
 import org.apache.maven.plugin.compiler.Options;
 import org.apache.maven.plugin.compiler.SourceFile;
 
@@ -697,6 +698,10 @@ public final class IncrementalBuild {
      *
      * @param dependencies files or directories to scan, in the order they are given to the compiler
      * @param previousPhase output directory of the main classes if compiling the tests, or {@code null} if none
+     * @param outputDirectory output directory of the current compilation. If a dependency contains this directory,
+     *        which is the case with {@code multiReleaseOutput}, then the {@code META-INF/versions} directory of that
+     *        dependency is ignored. Otherwise, each build would see the files written by the previous build as changes.
+     *        The compiler does not read that directory, and the outputs of lower releases are separate dependencies.
      * @param fileExtensions extensions of the files to check (usually "jar" and "class")
      * @param compareApi whether a change of a directory can be ignored if its API did not change.
      *        Shall be {@code false} if an annotation processor or a compiler plugin may be present,
@@ -708,6 +713,7 @@ public final class IncrementalBuild {
     public void scanDependencies(
             final Map<PathType, Collection<Path>> dependencies,
             final Path previousPhase,
+            final Path outputDirectory,
             final Collection<String> fileExtensions,
             final boolean compareApi)
             throws IOException {
@@ -731,19 +737,22 @@ public final class IncrementalBuild {
         }
         final var fingerprints = new HashMap<Path, String>();
         if (previousPhase != null) {
-            final var state = DependencyState.of("", previousPhase, fileExtensions);
+            final var state = DependencyState.of("", previousPhase, null, fileExtensions);
             dependencyStates.add(
-                    useApi ? withApi(state, previousPhase, fileExtensions, previous, fingerprints) : state);
+                    useApi ? withApi(state, previousPhase, null, fileExtensions, previous, fingerprints) : state);
         }
         for (Map.Entry<PathType, Collection<Path>> entry : dependencies.entrySet()) {
             final PathType type = entry.getKey();
             final boolean isProcessorPath =
                     type == JavaPathType.PROCESSOR_CLASSES || type == JavaPathType.PROCESSOR_MODULES;
             for (Path path : entry.getValue()) {
-                final var state = DependencyState.of(type.id(), path, fileExtensions);
+                final Path ignored = outputDirectory.startsWith(path) && !outputDirectory.equals(path)
+                        ? DirectoryHierarchy.PACKAGE.outputDirectoryForReleases(path)
+                        : null;
+                final var state = DependencyState.of(type.id(), path, ignored, fileExtensions);
                 dependencyStates.add(
                         useApi && !isProcessorPath
-                                ? withApi(state, path, fileExtensions, previous, fingerprints)
+                                ? withApi(state, path, ignored, fileExtensions, previous, fingerprints)
                                 : state);
             }
         }
@@ -754,6 +763,7 @@ public final class IncrementalBuild {
      *
      * @param state the state of the dependency
      * @param root path to the JAR file or directory
+     * @param ignored sub-directory to ignore, or {@code null} if none
      * @param fileExtensions extensions of the files to check
      * @param previous states of the dependencies during the previous build
      * @param fingerprints fingerprints already computed, because a directory may be used more than once
@@ -763,6 +773,7 @@ public final class IncrementalBuild {
     private static DependencyState withApi(
             final DependencyState state,
             final Path root,
+            final Path ignored,
             final Collection<String> fileExtensions,
             final Map<List<String>, DependencyState> previous,
             final Map<Path, String> fingerprints)
@@ -776,7 +787,7 @@ public final class IncrementalBuild {
         }
         String api = fingerprints.get(root);
         if (api == null) {
-            api = ApiFingerprint.of(root, fileExtensions);
+            api = ApiFingerprint.of(root, ignored, fileExtensions);
             fingerprints.put(root, api);
         }
         return state.withApi(api);

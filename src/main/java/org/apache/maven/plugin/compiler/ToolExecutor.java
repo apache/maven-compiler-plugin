@@ -391,6 +391,7 @@ public class ToolExecutor {
                 incrementalBuild.scanDependencies(
                         dependencies,
                         getOutputDirectoryOfPreviousPhase(),
+                        outputDirectory,
                         mojo.fileExtensions,
                         !mojo.hasAnnotationProcessor(dependencies.keySet())
                                 && (!mojo.fork || "none".equalsIgnoreCase(mojo.proc))
@@ -509,9 +510,14 @@ public class ToolExecutor {
                              * automatically checked for previously compiled classes, and so it is recommended to
                              * specify the class output directory as one of the locations on the user class path,
                              * using the --class-path option or one of its alternate forms."
+                             *
+                             * It must be first, because in a full build the sources have precedence over the
+                             * classes of the same name in the dependencies. Such classes are common with the
+                             * `multiReleaseOutput` parameter, where the base version is a dependency.
                              */
-                            paths = new ArrayDeque<>(paths);
-                            paths.add(outputDirectory);
+                            final var outputFirst = new ArrayDeque<Path>(paths);
+                            outputFirst.addFirst(outputDirectory);
+                            paths = outputFirst;
                             entry.setValue(paths);
                         }
                     }

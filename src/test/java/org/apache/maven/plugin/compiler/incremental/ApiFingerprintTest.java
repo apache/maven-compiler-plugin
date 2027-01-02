@@ -81,7 +81,7 @@ class ApiFingerprintTest {
                 },
                 ClassLoader.getPlatformClassLoader());
         fingerprint = loader.loadClass("org.apache.maven.plugin.compiler.incremental.ApiFingerprint")
-                .getDeclaredMethod("of", Path.class, Collection.class);
+                .getDeclaredMethod("of", Path.class, Path.class, Collection.class);
         fingerprint.setAccessible(true);
     }
 
@@ -93,7 +93,11 @@ class ApiFingerprintTest {
     }
 
     private static String of(final Path directory) throws Exception {
-        return (String) fingerprint.invoke(null, directory, List.of("class", "jar"));
+        return of(directory, null);
+    }
+
+    private static String of(final Path directory, final Path ignored) throws Exception {
+        return (String) fingerprint.invoke(null, directory, ignored, List.of("class", "jar"));
     }
 
     /**
@@ -305,6 +309,22 @@ class ApiFingerprintTest {
                         },
                         0);
         Files.write(file, writer.toByteArray());
+    }
+
+    @Test
+    void ignoredDirectoryHasNoEffect() throws Exception {
+        final Path classes = compile("public class A {}");
+        final Path versions = classes.resolve("META-INF").resolve("versions");
+        final List<String> extensions = List.of("class", "jar");
+        final String api = of(classes);
+        final DependencyState state = DependencyState.of("", classes, null, extensions);
+        Files.copy(
+                compile("public class B {}").resolve("B.class"),
+                Files.createDirectories(versions.resolve("17")).resolve("B.class"));
+        assertEquals(api, of(classes, versions));
+        assertNotEquals(api, of(classes));
+        assertEquals(state, DependencyState.of("", classes, versions, extensions));
+        assertNotEquals(state, DependencyState.of("", classes, null, extensions));
     }
 
     @Test

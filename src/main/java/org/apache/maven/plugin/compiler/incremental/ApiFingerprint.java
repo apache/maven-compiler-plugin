@@ -37,11 +37,12 @@ final class ApiFingerprint {
      * Computes the fingerprint of the given directory.
      *
      * @param directory the directory of class files
+     * @param ignored sub-directory to ignore, or {@code null} if none
      * @param fileExtensions extensions of the files to check (usually "jar" and "class")
      * @return always an empty string for this release, meaning that there is no fingerprint
      * @throws IOException if an error occurred while reading the files
      */
-    static String of(Path directory, Collection<String> fileExtensions) throws IOException {
+    static String of(Path directory, Path ignored, Collection<String> fileExtensions) throws IOException {
         return "";
     }
 }

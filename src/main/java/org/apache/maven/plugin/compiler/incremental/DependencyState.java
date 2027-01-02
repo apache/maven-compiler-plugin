@@ -79,16 +79,24 @@ record DependencyState(String type, String path, long stamp, String api) {
      *
      * @param type identifier of the path type
      * @param root path to the JAR file or directory
+     * @param ignored sub-directory to ignore, or {@code null} if none
      * @param fileExtensions extensions of the files to check (usually "jar" and "class")
      * @return current state of the dependency
      * @throws IOException if an error occurred while reading file attributes
      */
-    static DependencyState of(final String type, final Path root, final Collection<String> fileExtensions)
+    static DependencyState of(
+            final String type, final Path root, final Path ignored, final Collection<String> fileExtensions)
             throws IOException {
         final long[] stamp = new long[1];
         if (Files.isDirectory(root)) {
             final Path directory = root.toRealPath(); // Because `walkFileTree` does not follow symbolic links.
+            final Path skip = (ignored == null) ? null : directory.resolve(root.relativize(ignored));
             Files.walkFileTree(directory, new SimpleFileVisitor<>() {
+                @Override
+                public FileVisitResult preVisitDirectory(Path path, BasicFileAttributes attributes) {
+                    return path.equals(skip) ? FileVisitResult.SKIP_SUBTREE : FileVisitResult.CONTINUE;
+                }
+
                 @Override
                 public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
                     // Use a sum because the iteration order of files in a directory is unspecified.
