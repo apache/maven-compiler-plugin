@@ -122,6 +122,7 @@ public class CompilerMojo extends AbstractCompilerMojo {
 
     /**
      * When set to {@code true}, the classes will be placed in {@code META-INF/versions/${release}}.
+     * The {@link #release} parameter must be set in the same execution.
      * <p>
      * <strong>Note:</strong> A jar is only a multi-release jar if {@code META-INF/MANIFEST.MF} contains
      * {@code Multi-Release: true}. You need to set this by configuring the <a href=
@@ -199,6 +200,9 @@ public class CompilerMojo extends AbstractCompilerMojo {
         if (skipMain) {
             logger.info("Not compiling main sources");
             return;
+        }
+        if (SUPPORT_LEGACY && multiReleaseOutput && (release == null || release.isBlank())) {
+            throw new CompilationFailureException("When using 'multiReleaseOutput' the release must be set");
         }
         try {
             super.execute();
