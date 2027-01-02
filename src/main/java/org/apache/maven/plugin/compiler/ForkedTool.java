@@ -33,6 +33,7 @@ import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.io.Writer;
 import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -40,6 +41,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 /**
  * Base class of tool executed by invoking a command-line tool.
@@ -47,6 +50,12 @@ import java.util.Set;
  * @author Martin Desruisseaux
  */
 class ForkedTool implements Tool, OptionChecker {
+    /**
+     * The version reported by javac, including the legacy 1.x and early-access forms.
+     * Match a whole line prefix because launcher messages may precede the version.
+     */
+    private static final Pattern JAVAC_VERSION = Pattern.compile("(?m)^javac[ \t]+(?:1\\.)?(\\d+)(?=[.\\-+_\\s]|$)");
+
     /**
      * The directory to run the compiler from, or {@code null} if none.
      */
@@ -101,13 +110,59 @@ class ForkedTool implements Tool, OptionChecker {
     }
 
     /**
-     * Returns the source versions of the Java programming language supported by this tool.
-     * This implementation arbitrarily returns the latest supported version of current JVM.
-     * Actually, this method does not know the supported versions.
+     * Returns the latest source version that can be represented by the running JVM's enumeration.
+     * Version comparisons that may involve a later compiler must use {@link #getFeatureVersion()} instead.
      */
     @Override
     public Set<SourceVersion> getSourceVersions() {
-        return Set.of(SourceVersion.latestSupported());
+        int feature = getFeatureVersion();
+        SourceVersion latest = SourceVersion.latestSupported();
+        return Set.of(feature > 0 && feature < latest.ordinal() ? SourceVersion.values()[feature] : latest);
+    }
+
+    /**
+     * Returns the feature version of the selected executable, or zero if it cannot be determined.
+     * Use the same command and working directory as a compilation and accept stderr, as used by older javac versions.
+     * A wrapper or an alternative compiler may not understand the version option; do not fail compilation in that case.
+     */
+    final int getFeatureVersion() {
+        Process process = null;
+        try {
+            ProcessBuilder command = builder();
+            command.command().add("-version");
+            process = command.redirectErrorStream(true).start();
+            try (InputStream output = process.getInputStream()) {
+                // A version response is small; bound the wait in case a custom executable does not support the option.
+                if (process.waitFor(10, TimeUnit.SECONDS) && process.exitValue() == 0) {
+                    return parseFeatureVersion(new String(output.readAllBytes(), StandardCharsets.UTF_8));
+                }
+            }
+        } catch (IOException e) {
+            // Let the actual compilation report an error if the executable cannot be started.
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new CompilationFailureException("Interrupted while determining the compiler version.", e);
+        } finally {
+            if (process != null && process.isAlive()) {
+                process.destroyForcibly();
+            }
+        }
+        return 0;
+    }
+
+    /**
+     * Returns the feature version from a javac version response, or zero if it is not recognised.
+     */
+    static int parseFeatureVersion(String output) {
+        var matcher = JAVAC_VERSION.matcher(output);
+        if (matcher.find()) {
+            try {
+                return Integer.parseInt(matcher.group(1));
+            } catch (NumberFormatException e) {
+                // Not a recognised feature version.
+            }
+        }
+        return 0;
     }
 
     /**
