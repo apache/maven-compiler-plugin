@@ -18,6 +18,8 @@
  */
 package org.apache.maven.plugin.compiler.incremental;
 
+import javax.lang.model.SourceVersion;
+
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
@@ -39,12 +41,15 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import org.apache.maven.api.JavaPathType;
 import org.apache.maven.api.PathType;
@@ -606,6 +611,7 @@ public final class IncrementalBuild {
         boolean anyChanged = false;
         boolean allChanged = true;
         final var added = new ArrayList<Path>();
+        final var addedClasses = new HashSet<String>();
         final var graph = new DependencyGraphResolver(previousBuild);
         for (final SourceFile source : sourceFiles) {
             final CachedSourceInfo previous = previousBuild.remove(source.file);
@@ -643,9 +649,11 @@ public final class IncrementalBuild {
                     added.add(source.file);
                 }
                 rebuild |= rebuildOnAdd;
+                addIdentifier(source.file, addedClasses);
             }
             source.isNewOrModified = true;
         }
+        final boolean hasHiddenClasses = markUsersOf(addedClasses);
         graph.propagateModificationFlags();
         /*
          * The files remaining in `previousBuild` are files that have been removed since the last build.
@@ -656,7 +664,7 @@ public final class IncrementalBuild {
             if (allChanged) {
                 return causeOfRebuild("all source files changed", false).toString();
             }
-            if (!rebuild && !(rebuildOnChange && anyChanged)) {
+            if (!rebuild && !hasHiddenClasses && !(rebuildOnChange && anyChanged)) {
                 return incompleteRebuild();
             }
         }
@@ -677,7 +685,12 @@ public final class IncrementalBuild {
             return causeOfRebuild("a source file declaring constants or annotations was removed", false)
                     .toString();
         }
-        if (!rebuildOnRemove) {
+        if (hasHiddenClasses && !BytecodeAnalyzer.isSupported()) {
+            // The users have been identified, but not the other source files which depend on them.
+            return causeOfRebuild("an added class may hide another class of the same name", false)
+                    .toString();
+        }
+        if (!rebuild && (!rebuildOnRemove || previousBuild.isEmpty())) {
             return incompleteRebuild();
         }
         /*
@@ -1057,6 +1070,140 @@ public final class IncrementalBuild {
             }
         }
         return null;
+    }
+
+    /**
+     * Adds the name of the given source file, without extension, if it can be the name of a class.
+     * For example, {@code package-info.java} is ignored.
+     */
+    private static void addIdentifier(final Path sourceFile, final Set<String> addTo) {
+        final String filename = sourceFile.getFileName().toString();
+        final int extension = filename.lastIndexOf('.');
+        final String name = (extension >= 0) ? filename.substring(0, extension) : filename;
+        if (SourceVersion.isIdentifier(name)) {
+            addTo.add(name);
+        }
+    }
+
+    /**
+     * Marks as modified the source files which may use a class having the simple name of a new class.
+     * The new class may hide the class which was used by the previous compilation. For example, it may hide
+     * a class imported on demand, a class for an older Java release, or a main class if compiling the tests.
+     * These source files do not depend on the new class in the dependency graph of the previous build.
+     *
+     * @param classNames simple names. A source file is marked if it contains at least one name of each set
+     * @return whether at least one source file has been marked by this method
+     * @throws IOException if an error occurred while reading a file
+     */
+    @SafeVarargs
+    private boolean markUsersOf(final Set<String>... classNames) throws IOException {
+        boolean found = false;
+        if (Stream.of(classNames).noneMatch(Set::isEmpty)) {
+            final List<ClassNameFinder> finders =
+                    Stream.of(classNames).map(ClassNameFinder::new).toList();
+            for (SourceFile source : sourceFiles) {
+                if (!source.isNewOrModified) {
+                    boolean isUser = true;
+                    for (ClassNameFinder finder : finders) {
+                        isUser = isUser && finder.isUsedBy(source);
+                    }
+                    source.isNewOrModified = isUser;
+                    found |= isUser;
+                }
+            }
+        }
+        return found;
+    }
+
+    /**
+     * Checks whether the compiled source files declare new classes which may hide the classes used by other files.
+     * The classes having the name of an added file have already been verified by {@link #inputFileTreeChanges()}.
+     * This method is for the other classes, which are known only after the compilation.
+     * It should be invoked after the compilation of {@link #getModifiedSources()}.
+     *
+     * @return {@code null} if the project does not need to be rebuilt, otherwise a message saying why to rebuild
+     * @throws IOException if an error occurred while reading a file
+     */
+    public String addedClasses() throws IOException {
+        final Set<Path> previousFiles = previousOutputFiles();
+        final var topLevel = new HashSet<String>();
+        final var nested = new HashMap<String, Set<String>>(); // Keys are the names of the enclosing classes.
+        for (SourceFile source : getModifiedSources()) {
+            final var verified = new HashSet<String>();
+            if (!previousSources.containsKey(source.file) && !source.ignoreModification) {
+                addIdentifier(source.file, verified);
+            }
+            for (Path output : source.getOutputFiles()) {
+                if (previousFiles.contains(output)
+                        || LOCAL_CLASS.matcher(output.getFileName().toString()).find()) {
+                    continue;
+                }
+                final var names = new HashSet<String>();
+                addIdentifier(output, names);
+                names.removeAll(verified);
+                for (String name : names) {
+                    final int separator = name.lastIndexOf('$');
+                    if (separator <= 0 || separator == name.length() - 1) {
+                        topLevel.add(name);
+                    } else {
+                        final String enclosing = name.substring(0, separator);
+                        nested.computeIfAbsent(
+                                        enclosing.substring(enclosing.lastIndexOf('$') + 1), (key) -> new HashSet<>())
+                                .add(name.substring(separator + 1));
+                    }
+                }
+            }
+        }
+        boolean found = markUsersOf(topLevel);
+        for (Map.Entry<String, Set<String>> entry : nested.entrySet()) {
+            if (BytecodeAnalyzer.isSupported()) {
+                // A nested class can be used by its simple name only if it is inherited or imported. The subclasses
+                // have
+                // been compiled with the enclosing class. Only an import on demand may be unknown to the graph.
+                found |= markUsersOf(Set.of(entry.getKey()), entry.getValue());
+            } else {
+                found |= markUsersOf(entry.getValue());
+            }
+        }
+        return found
+                ? causeOfRebuild("an added class may hide another class of the same name", false)
+                        .toString()
+                : null;
+    }
+
+    /**
+     * {@return the files generated by the previous build from the source files which still exist}
+     */
+    private Set<Path> previousOutputFiles() {
+        final var files = new HashSet<Path>();
+        for (Map.Entry<Path, CachedSourceInfo> entry : previousSources.entrySet()) {
+            if (!entry.getValue().outputless) {
+                files.addAll(entry.getValue().getOutputFiles(entry.getKey()));
+            }
+        }
+        return files;
+    }
+
+    /**
+     * Deletes the files written by a compilation which failed. The cache is not updated after a failure.
+     * Therefore, the next build would not know that these files exist, for example if the source file is removed
+     * in the meantime, or that an unmodified source file has been compiled with a class which does not exist anymore.
+     *
+     * @param sources the source files which were given to the compiler
+     * @param partial whether only the modified source files were compiled. If {@code false}, the files which
+     *        already existed in the previous build are kept because the next build will compile all source files
+     * @throws IOException if an error occurred while deleting a file
+     */
+    public void deleteOutputFilesOfFailure(final Collection<SourceFile> sources, final boolean partial)
+            throws IOException {
+        final Set<Path> keep = partial ? Set.of() : previousOutputFiles();
+        for (SourceFile source : sources) {
+            for (Path output : source.getOutputFiles()) {
+                if (!keep.contains(output)) {
+                    Files.deleteIfExists(output);
+                }
+            }
+        }
     }
 
     /**
