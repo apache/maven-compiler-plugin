@@ -22,6 +22,7 @@ import java.io.IOException;
 import java.lang.constant.ClassDesc;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import org.apache.maven.plugin.compiler.SourceFile;
 
@@ -103,12 +104,19 @@ final class CachedSourceInfo {
      * @throws IOException if an error occurred while scanning the output directory or deleting a file
      */
     void deleteClassFiles(final Path sourceFile) throws IOException {
-        if (outputFiles != null) {
-            for (Path output : outputFiles) {
-                Files.deleteIfExists(output);
-            }
-        } else {
-            Files.deleteIfExists(SourceFile.toJavaOutputFile(sourceDirectory, outputDirectory, sourceFile));
+        for (Path output : getOutputFiles(sourceFile)) {
+            Files.deleteIfExists(output);
         }
+    }
+
+    /**
+     * {@return all output files associated to the given source file}
+     *
+     * @param sourceFile the source file for which to get the output files
+     */
+    List<Path> getOutputFiles(final Path sourceFile) {
+        return (outputFiles != null)
+                ? List.of(outputFiles)
+                : List.of(SourceFile.toJavaOutputFile(sourceDirectory, outputDirectory, sourceFile));
     }
 }

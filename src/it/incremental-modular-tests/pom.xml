@@ -47,6 +47,9 @@ under the License.
         <configuration>
           <source>// Ensure that the modification times differ even on file systems with coarse granularity.
             Thread.sleep( 2000 )
+            // The layout is the one of Maven 3, without module name. This is verified here because
+            // the class files of the modified source files may be missing after a compilation failure.
+            assert new File( project.basedir, 'target/test-classes/it/Helper.class' ).exists()
             def f = new File( project.basedir, 'src/test/java/it/Helper.java' )
             def text = f.text
             // The first call changes a constant, the second call removes the methods.

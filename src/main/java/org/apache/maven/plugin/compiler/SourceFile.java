@@ -86,6 +86,14 @@ public final class SourceFile {
     public boolean isNewOrModified;
 
     /**
+     * Whether an output file generated from this source by the previous build does not exist anymore.
+     * It may be because a compilation failed after the deletion of the output files of the previous build.
+     * In such case, this source file needs to be compiled even if {@link #ignoreModification} is {@code true}.
+     * This flag is written by {@link org.apache.maven.plugin.compiler.incremental.IncrementalBuild}.
+     */
+    public boolean isOutputMissing;
+
+    /**
      * Whether to ignore this file for incremental build calculation.
      * This flag is set to {@code true} if this file matches a filter
      * specified by {@link AbstractCompilerMojo#getIncrementalExcludes()}.
@@ -215,11 +223,11 @@ public final class SourceFile {
 
     /**
      * {@return whether changes in this source file should not cause a recompilation}
-     * A source file is ignorable if its modification is explicitly ignored,
+     * A source file is ignorable if its modification is explicitly ignored and no output file is missing,
      * or if the source file is empty and no corresponding output file exists.
      */
     boolean isEmptyOrIgnorable() {
-        return ignoreModification || (isEmpty && outputFilesNotExist());
+        return (ignoreModification && !isOutputMissing) || (isEmpty && outputFilesNotExist());
     }
 
     /**
