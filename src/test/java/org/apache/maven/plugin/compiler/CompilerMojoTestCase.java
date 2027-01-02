@@ -73,8 +73,10 @@ import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 
 @MojoTest
@@ -165,6 +167,32 @@ public class CompilerMojoTestCase {
         compileMojo.logger = log;
         compileMojo.execute();
         verify(log, never()).warn(startsWith("No explicit value set for --release or --target."));
+    }
+
+    /**
+     * Tests the compilation of a project that has neither a {@code .mvn} directory nor a {@code root="true"} attribute.
+     * The root directory is only used for shortening the paths in messages and in the debug file.
+     */
+    @Test
+    @Basedir("${basedir}/target/test-classes/unit/compiler-basic-sourcetarget")
+    public void testCompilerWithoutRootDirectory(
+            @InjectMojo(goal = "compile", pom = "plugin-config.xml") CompilerMojo compileMojo) throws IOException {
+
+        Log log = mock(Log.class);
+        doReturn(true).when(log).isDebugEnabled(); // For writing the debug file.
+        compileMojo.logger = log;
+        compileMojo.project = spy(compileMojo.project);
+        doThrow(new IllegalStateException("No root directory."))
+                .when(compileMojo.project)
+                .getRootDirectory();
+
+        compileMojo.execute();
+
+        assertOutputFileExists(compileMojo, "foo", "TestCompile0.class");
+        String source =
+                compileMojo.basedir.resolve("src/main/java/TestCompile0.java").toString();
+        assertTrue(Files.readString(compileMojo.getOutputDirectory().resolveSibling("javac.args"))
+                .contains(source));
     }
 
     /**

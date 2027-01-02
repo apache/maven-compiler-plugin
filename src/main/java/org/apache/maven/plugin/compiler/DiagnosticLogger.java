@@ -57,7 +57,7 @@ final class DiagnosticLogger implements DiagnosticListener<JavaFileObject> {
     private final Locale locale;
 
     /**
-     * The base directory with which to relativize the paths to source files.
+     * The base directory with which to relativize the paths to source files, or {@code null} if none.
      */
     private final Path directory;
 
@@ -85,7 +85,7 @@ final class DiagnosticLogger implements DiagnosticListener<JavaFileObject> {
      * @param logger the logger where to send diagnostics
      * @param messageBuilderFactory the factory for creating message builders
      * @param locale the locale for compiler message
-     * @param directory the base directory with which to relativize the paths to source files
+     * @param directory the base directory with which to relativize the paths to source files, or {@code null} if none
      */
     DiagnosticLogger(Log logger, MessageBuilderFactory messageBuilderFactory, Locale locale, Path directory) {
         this.logger = logger;

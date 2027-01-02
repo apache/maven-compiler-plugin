@@ -1963,6 +1963,19 @@ public abstract class AbstractCompilerMojo implements Mojo {
     }
 
     /**
+     * {@return the root directory of all sub-projects, or {@code null} if the project does not declare one}
+     * A project declares its root with a {@code .mvn} directory or with the {@code root="true"} attribute.
+     * The root is used only for shortening paths, so a missing root should not cause a build failure.
+     */
+    final Path getRootDirectory() {
+        try {
+            return project.getRootDirectory();
+        } catch (IllegalStateException e) {
+            return null;
+        }
+    }
+
+    /**
      * Makes the given file relative to the base directory if the path is inside the project directory tree.
      * The check for the project directory tree (starting from the root of all sub-projects) is for avoiding
      * to relativize the paths to JAR files in the Maven local repository for example.
@@ -1973,7 +1986,7 @@ public abstract class AbstractCompilerMojo implements Mojo {
     private Path relativize(Path file) {
         final Path dir = basedir;
         if (dir != null) { // Should never be null, but it has been observed with some Maven versions.
-            Path root = project.getRootDirectory();
+            Path root = getRootDirectory();
             if (root != null && file.startsWith(root)) {
                 try {
                     file = dir.relativize(file);
