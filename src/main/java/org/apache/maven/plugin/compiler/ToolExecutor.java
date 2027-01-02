@@ -231,8 +231,7 @@ public class ToolExecutor {
 
         logger = mojo.logger;
         if (listener == null) {
-            Path root = mojo.project.getRootDirectory();
-            listener = new DiagnosticLogger(logger, mojo.messageBuilderFactory, LOCALE, root);
+            listener = new DiagnosticLogger(logger, mojo.messageBuilderFactory, LOCALE, mojo.getRootDirectory());
         }
         this.listener = listener;
         encoding = mojo.charset();
