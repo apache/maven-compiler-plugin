@@ -20,6 +20,7 @@ package org.apache.maven.plugin.compiler.incremental;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -38,11 +39,13 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
+import org.apache.maven.api.JavaPathType;
 import org.apache.maven.api.PathType;
 import org.apache.maven.plugin.compiler.AbstractCompilerMojo;
 import org.apache.maven.plugin.compiler.Options;
@@ -64,7 +67,19 @@ public final class IncrementalBuild {
      *
      * @see #writeCache()
      */
-    private static final long MAGIC_NUMBER = -8163803035240576916L;
+    private static final long MAGIC_NUMBER = -8163803035240576915L;
+
+    /**
+     * Position in the cache file of the list of dependencies, which is after the magic number,
+     * the boolean value telling whether a rebuild is incomplete and the hash code of the options.
+     */
+    private static final int DEPENDENCIES_POSITION = Long.BYTES + 1 + Integer.BYTES;
+
+    /**
+     * Number of bytes of the fingerprint of a dependency in the cache file.
+     * A fingerprint made of zeros means that there is no fingerprint.
+     */
+    private static final int FINGERPRINT_LENGTH = 32;
 
     /**
      * Flags in the binary output file telling whether the source and/or target directory changed.
@@ -150,6 +165,12 @@ public final class IncrementalBuild {
     private final List<DependencyState> dependencyStates;
 
     /**
+     * Paths of the dependencies which changed since the previous build but have the same API.
+     * This list is filled by {@link #dependencyChanges()}.
+     */
+    private final List<String> dependenciesWithSameApi;
+
+    /**
      * The granularity in milliseconds to use for comparing modification times.
      *
      * @see AbstractCompilerMojo#staleMillis
@@ -229,6 +250,7 @@ public final class IncrementalBuild {
         previousConstants = new HashMap<>();
         previousDependencyStates = new ArrayList<>();
         dependencyStates = new ArrayList<>();
+        dependenciesWithSameApi = new ArrayList<>();
         rebuildOnAdd = strategies.contains(RebuildStrategy.REBUILD_ON_ADD);
         rebuildOnRemove = strategies.contains(RebuildStrategy.REBUILD_ON_REMOVE) || !BytecodeAnalyzer.isSupported();
         rebuildOnChange = strategies.contains(RebuildStrategy.REBUILD_ON_CHANGE);
@@ -278,7 +300,8 @@ public final class IncrementalBuild {
      *   <li>The magic number (will change when the format changes).</li>
      *   <li>Whether a full rebuild started after the cache was written and did not complete.</li>
      *   <li>Hash code value of the {@link Options#options} list.</li>
-     *   <li>Number of dependencies, followed by the type, path and stamp of each {@link DependencyState}.</li>
+     *   <li>Number of dependencies, followed by the type, path, stamp and API fingerprint
+     *       of each {@link DependencyState}.</li>
      *   <li>Number of source files, or 0 if {@code sources} is {@code false}.</li>
      *   <li>If {@code sources} is {@code true}, then for each source file:<ul>
      *     <li>A bit mask as a combination of the bits enumerated in {@link #ALL_FLAGS}.</li>
@@ -313,12 +336,7 @@ public final class IncrementalBuild {
             out.writeLong(MAGIC_NUMBER);
             out.writeBoolean(false); // Modified by `markRebuildStarted()`.
             out.writeInt(optionsHash);
-            out.writeInt(dependencyStates.size());
-            for (DependencyState state : dependencyStates) {
-                out.writeUTF(state.type());
-                out.writeUTF(state.path());
-                out.writeLong(state.stamp());
-            }
+            writeDependencyStates(out);
             out.writeInt(saveSourceList ? sourceFiles.size() : 0);
             if (saveSourceList) {
                 Path srcDir = null;
@@ -380,6 +398,78 @@ public final class IncrementalBuild {
     }
 
     /**
+     * Writes the list of dependencies at {@link #DEPENDENCIES_POSITION}.
+     */
+    private void writeDependencyStates(final DataOutputStream out) throws IOException {
+        out.writeInt(dependencyStates.size());
+        for (DependencyState state : dependencyStates) {
+            out.writeUTF(state.type());
+            out.writeUTF(state.path());
+            out.writeLong(state.stamp());
+            out.write(
+                    state.api().isEmpty()
+                            ? new byte[FINGERPRINT_LENGTH]
+                            : HexFormat.of().parseHex(state.api()));
+        }
+    }
+
+    /**
+     * Reads the header of the cache file, which ends with the list of dependencies.
+     */
+    private void readHeader(final DataInputStream in) throws IOException {
+        if (in.readLong() != MAGIC_NUMBER) {
+            throw new IOException("Invalid cache file.");
+        }
+        incompleteRebuild = in.readBoolean();
+        previousOptionsHash = in.readInt();
+        previousDependencyStates.clear();
+        for (int i = in.readInt(); --i >= 0; ) {
+            final String type = in.readUTF();
+            final String path = in.readUTF();
+            final long stamp = in.readLong();
+            final byte[] api = new byte[FINGERPRINT_LENGTH];
+            in.readFully(api);
+            previousDependencyStates.add(new DependencyState(
+                    type,
+                    path,
+                    stamp,
+                    Arrays.equals(api, new byte[FINGERPRINT_LENGTH])
+                            ? ""
+                            : HexFormat.of().formatHex(api)));
+        }
+    }
+
+    /**
+     * Updates the list of dependencies in the cache file without changing the information about the sources.
+     * This method should be invoked when there is nothing to compile after {@link #dependencyChanges()}
+     * returned {@code null}. Without this update, the files of the dependencies which changed without
+     * changing their API would be read again by every build until something is compiled.
+     *
+     * @throws IOException if an error occurred while writing the cache file
+     */
+    public void saveDependencyStates() throws IOException {
+        if (cacheFile == null || dependencyStates.equals(previousDependencyStates)) {
+            return;
+        }
+        // The types and paths did not change, so the new list has the same length as the previous one.
+        final var buffer = new ByteArrayOutputStream();
+        writeDependencyStates(new DataOutputStream(buffer));
+        try (FileChannel channel = FileChannel.open(cacheFile, StandardOpenOption.WRITE)) {
+            final ByteBuffer bytes = ByteBuffer.wrap(buffer.toByteArray());
+            while (bytes.hasRemaining()) {
+                channel.write(bytes, DEPENDENCIES_POSITION + bytes.position());
+            }
+        }
+    }
+
+    /**
+     * {@return the paths of the dependencies which changed since the previous build but have the same API}
+     */
+    public List<String> dependenciesWithSameApi() {
+        return dependenciesWithSameApi;
+    }
+
+    /**
      * Records in the cache file, if it exists, that a full rebuild is starting.
      * The mark is erased by {@link #writeCache()} if the compilation succeeds.
      * Without this mark, if a compilation fails after a change of dependencies or options and that change is reverted,
@@ -421,15 +511,7 @@ public final class IncrementalBuild {
         final Map<Path, CachedSourceInfo> previousBuild;
         try (DataInputStream in = new DataInputStream(
                 new BufferedInputStream(Files.newInputStream(cacheFile, StandardOpenOption.READ)))) {
-            if (in.readLong() != MAGIC_NUMBER) {
-                throw new IOException("Invalid cache file.");
-            }
-            incompleteRebuild = in.readBoolean();
-            previousOptionsHash = in.readInt();
-            previousDependencyStates.clear();
-            for (int i = in.readInt(); --i >= 0; ) {
-                previousDependencyStates.add(new DependencyState(in.readUTF(), in.readUTF(), in.readLong()));
-            }
+            readHeader(in);
             final int count = in.readInt();
             previousBuild = new HashMap<>(count + count / 3); // TODO: use HashMap.newHashMap with JDK 19.
             Path srcDir = null;
@@ -608,9 +690,17 @@ public final class IncrementalBuild {
      * Each path can be either a regular file (typically a JAR file) or a directory.
      * Directories are scanned recursively.
      *
+     * <p>If {@code compareApi} is {@code true}, then a fingerprint of the API is computed for each directory
+     * which is not on an annotation processor path. This is done before the compilation, so that the fingerprint
+     * describes the classes given to the compiler. The class files are not read if the size and modification times
+     * did not change since the previous build.</p>
+     *
      * @param dependencies files or directories to scan, in the order they are given to the compiler
      * @param previousPhase output directory of the main classes if compiling the tests, or {@code null} if none
      * @param fileExtensions extensions of the files to check (usually "jar" and "class")
+     * @param compareApi whether a change of a directory can be ignored if its API did not change.
+     *        Shall be {@code false} if an annotation processor or a compiler plugin may be present,
+     *        because the result of the compilation may then depend on more than the API.
      * @throws IOException if an error occurred while scanning the directories
      *
      * @see #dependencyChanges()
@@ -618,17 +708,72 @@ public final class IncrementalBuild {
     public void scanDependencies(
             final Map<PathType, Collection<Path>> dependencies,
             final Path previousPhase,
-            final Collection<String> fileExtensions)
+            final Collection<String> fileExtensions,
+            final boolean compareApi)
             throws IOException {
         dependencyStates.clear();
-        if (previousPhase != null) {
-            dependencyStates.add(DependencyState.of("", previousPhase, fileExtensions));
-        }
-        for (Map.Entry<PathType, Collection<Path>> entry : dependencies.entrySet()) {
-            for (Path path : entry.getValue()) {
-                dependencyStates.add(DependencyState.of(entry.getKey().id(), path, fileExtensions));
+        final var previous = new HashMap<List<String>, DependencyState>();
+        if (compareApi && cacheFile != null) {
+            try (DataInputStream in = new DataInputStream(
+                    new BufferedInputStream(Files.newInputStream(cacheFile, StandardOpenOption.READ)))) {
+                readHeader(in);
+                previousDependencyStates.forEach((state) -> previous.put(List.of(state.type(), state.path()), state));
+            } catch (IOException e) {
+                // Ignore. The same exception will be reported by the method which loads the whole cache.
+                previousDependencyStates.clear();
             }
         }
+        final var fingerprints = new HashMap<Path, String>();
+        if (previousPhase != null) {
+            final var state = DependencyState.of("", previousPhase, fileExtensions);
+            dependencyStates.add(
+                    compareApi ? withApi(state, previousPhase, fileExtensions, previous, fingerprints) : state);
+        }
+        for (Map.Entry<PathType, Collection<Path>> entry : dependencies.entrySet()) {
+            final PathType type = entry.getKey();
+            final boolean isProcessorPath =
+                    type == JavaPathType.PROCESSOR_CLASSES || type == JavaPathType.PROCESSOR_MODULES;
+            for (Path path : entry.getValue()) {
+                final var state = DependencyState.of(type.id(), path, fileExtensions);
+                dependencyStates.add(
+                        compareApi && !isProcessorPath
+                                ? withApi(state, path, fileExtensions, previous, fingerprints)
+                                : state);
+            }
+        }
+    }
+
+    /**
+     * Adds the API fingerprint to the state of a dependency, if that dependency is a directory.
+     *
+     * @param state the state of the dependency
+     * @param root path to the JAR file or directory
+     * @param fileExtensions extensions of the files to check
+     * @param previous states of the dependencies during the previous build
+     * @param fingerprints fingerprints already computed, because a directory may be used more than once
+     * @return the state with the fingerprint, or the given state if the dependency is not a directory
+     * @throws IOException if an error occurred while reading the files
+     */
+    private static DependencyState withApi(
+            final DependencyState state,
+            final Path root,
+            final Collection<String> fileExtensions,
+            final Map<List<String>, DependencyState> previous,
+            final Map<Path, String> fingerprints)
+            throws IOException {
+        if (!Files.isDirectory(root)) {
+            return state;
+        }
+        final DependencyState old = previous.get(List.of(state.type(), state.path()));
+        if (old != null && old.stamp() == state.stamp() && !old.api().isEmpty()) {
+            return state.withApi(old.api());
+        }
+        String api = fingerprints.get(root);
+        if (api == null) {
+            api = ApiFingerprint.of(root, fileExtensions);
+            fingerprints.put(root, api);
+        }
+        return state.withApi(api);
     }
 
     /**
@@ -651,7 +796,14 @@ public final class IncrementalBuild {
                 return causeOfRebuild(e);
             }
         }
-        if (dependencyStates.equals(previousDependencyStates)) {
+        dependenciesWithSameApi.clear();
+        if (isCompatibleWithPreviousDependencies()) {
+            for (int i = 0; i < dependencyStates.size(); i++) {
+                final DependencyState state = dependencyStates.get(i);
+                if (state.stamp() != previousDependencyStates.get(i).stamp()) {
+                    dependenciesWithSameApi.add(state.path());
+                }
+            }
             return incompleteRebuild();
         }
         StringBuilder causeOfRebuild = causeOfRebuild("some dependencies changed", showCompilationChanges);
@@ -660,7 +812,7 @@ public final class IncrementalBuild {
             previousDependencyStates.forEach((state) -> previous.put(state.path(), state));
             for (DependencyState state : dependencyStates) {
                 final DependencyState old = previous.remove(state.path());
-                if (!state.equals(old)) {
+                if (old == null || !state.isCompatibleWith(old)) {
                     causeOfRebuild
                             .append(System.lineSeparator())
                             .append(old == null ? "  + " : "    ")
@@ -672,6 +824,22 @@ public final class IncrementalBuild {
             }
         }
         return causeOfRebuild.toString();
+    }
+
+    /**
+     * {@return whether the dependencies are the same, in the same order, or differ only in ways
+     * which have no effect on their API}
+     */
+    private boolean isCompatibleWithPreviousDependencies() {
+        if (dependencyStates.size() != previousDependencyStates.size()) {
+            return false;
+        }
+        for (int i = 0; i < dependencyStates.size(); i++) {
+            if (!dependencyStates.get(i).isCompatibleWith(previousDependencyStates.get(i))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

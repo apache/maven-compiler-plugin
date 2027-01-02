@@ -657,6 +657,8 @@ public abstract class AbstractCompilerMojo implements Mojo {
      * If there is no annotation processor, then the default is {@code "options,dependencies,sources"}.
      * It means that a full rebuild will be done if the compiler options or the dependencies changed,
      * or if a source file has been deleted. Otherwise, only the modified source files will be recompiled.
+     * On Java 24 or later, a directory of class files whose API did not change is not considered as changed.
+     * See {@link RebuildStrategy#DEPENDENCIES}.
      *
      * <p>If an annotation processor is present (e.g., {@link #proc} set to a value other than {@code "none"}),
      * then the default value is same as above with the addition of {@code "rebuild-on-add,rebuild-on-change"}.
@@ -1734,7 +1736,7 @@ public abstract class AbstractCompilerMojo implements Mojo {
      *
      * @see #rebuildStrategy
      */
-    private boolean hasAnnotationProcessor(final Set<PathType> dependencyTypes) {
+    boolean hasAnnotationProcessor(final Set<PathType> dependencyTypes) {
         if (isAbsent(proc)) {
             /*
              * If the `proc` parameter was not specified, its default value depends on the Java version.

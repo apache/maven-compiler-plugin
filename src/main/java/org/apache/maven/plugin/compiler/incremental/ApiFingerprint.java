@@ -1,0 +1,47 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+package org.apache.maven.plugin.compiler.incremental;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.Collection;
+
+/**
+ * Fingerprint of the API of the class files in a directory, as seen by the compilation of other classes.
+ *
+ * This class is part of a multi-release JAR.
+ * The root implementation (loaded on JDK &lt; 24) computes no fingerprint.
+ * The {@code META-INF/versions/24/} override (loaded automatically by the JVM on JDK 24+)
+ * provides the real implementation backed by the standard {@code java.lang.classfile} API.
+ */
+final class ApiFingerprint {
+    private ApiFingerprint() {}
+
+    /**
+     * Computes the fingerprint of the given directory.
+     *
+     * @param directory the directory of class files
+     * @param fileExtensions extensions of the files to check (usually "jar" and "class")
+     * @return always an empty string for this release, meaning that there is no fingerprint
+     * @throws IOException if an error occurred while reading the files
+     */
+    static String of(Path directory, Collection<String> fileExtensions) throws IOException {
+        return "";
+    }
+}

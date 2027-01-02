@@ -387,8 +387,14 @@ public class ToolExecutor {
                     mojo.showCompilationChanges);
             if (checkDepends) {
                 // Needed even if everything is rebuilt, because the result is saved for the next build.
+                // A forked compiler may be older than Java 23, in which case it runs processors by default.
                 incrementalBuild.scanDependencies(
-                        dependencies, getOutputDirectoryOfPreviousPhase(), mojo.fileExtensions);
+                        dependencies,
+                        getOutputDirectoryOfPreviousPhase(),
+                        mojo.fileExtensions,
+                        !mojo.hasAnnotationProcessor(dependencies.keySet())
+                                && (!mojo.fork || "none".equalsIgnoreCase(mojo.proc))
+                                && !configuration.mayUseMoreThanApi());
             }
             String causeOfRebuild = null;
             if (checkSources) {
@@ -410,9 +416,15 @@ public class ToolExecutor {
                 }
                 incrementalBuild.markRebuildStarted();
             } else {
+                for (String path : incrementalBuild.dependenciesWithSameApi()) {
+                    logger.debug("The API of " + path + " did not change.");
+                }
                 isPartialBuild = true;
                 sourceFiles = incrementalBuild.getModifiedSources();
                 if (sourceFiles.stream().allMatch(SourceFile::isEmptyOrIgnorable)) {
+                    if (checkDepends) {
+                        incrementalBuild.saveDependencyStates();
+                    }
                     incrementalBuildConfig.clear(); // Prevent this method to be executed twice.
                     logger.info("Nothing to compile - all classes are up to date.");
                     sourceFiles = List.of();

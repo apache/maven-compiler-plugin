@@ -375,6 +375,23 @@ public final class Options {
     }
 
     /**
+     * {@return whether the result of the compilation may depend on more than the API of the dependencies}
+     * This is the case if some options may cause the execution of an annotation processor or of a compiler plugin,
+     * or the verification of documentation comments, which can have links to private members.
+     * This is for the options given in the compiler arguments, which are not visible in the mojo parameters.
+     * An argument file is included because its content is unknown.
+     */
+    boolean mayUseMoreThanApi() {
+        return options.stream()
+                .anyMatch((option) -> option.startsWith("@")
+                        || option.startsWith("-Xplugin")
+                        || option.startsWith("-processor")
+                        || option.startsWith("--processor-")
+                        || (option.startsWith("-proc:") && !option.equals("-proc:none"))
+                        || (option.startsWith("-Xdoclint") && !option.equals("-Xdoclint:none")));
+    }
+
+    /**
      * Formats the options for debugging purposes.
      *
      * @param commandLine the prefix where to put the {@code -J} options before all other options
